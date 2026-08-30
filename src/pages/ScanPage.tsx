@@ -256,19 +256,56 @@ function ManualEntry({ barcode, netError, onCancel, onSaved }: {
 }) {
   const [name, setName] = useState('');
   const [text, setText] = useState('');
+  const [ocr, setOcr] = useState<{ busy: boolean; progress: number; error?: string; done?: boolean }>(
+    { busy: false, progress: 0 });
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const handlePhoto = async (file: File) => {
+    setOcr({ busy: true, progress: 0 });
+    try {
+      const { ocrLabel, parseLabelText } = await import('../lib/ocr');
+      const raw = await ocrLabel(file, p => setOcr(o => ({ ...o, progress: p })));
+      const parsed = parseLabelText(raw);
+      const result = parsed.ingredients || raw.replace(/\s+/g, ' ').trim();
+      if (!result) {
+        setOcr({ busy: false, progress: 0, error: 'No text found — try a closer, well-lit shot of the ingredient list.' });
+        return;
+      }
+      setText(t => (t.trim() ? `${t.trim().replace(/,\s*$/, '')}, ${result}` : result));
+      setOcr({ busy: false, progress: 1, done: true });
+    } catch {
+      setOcr({ busy: false, progress: 0, error: 'Could not read the photo (OCR needs a network connection on first use).' });
+    }
+  };
+
   return (
     <div>
       <h1>{netError ? 'Lookup failed' : 'Not in Open Food Facts'}</h1>
       <div className="notice">
         {netError
           ? `Couldn't reach Open Food Facts (offline?). You can retry, or enter the label by hand.`
-          : `Barcode ${barcode} wasn't found. Type the product name and copy the ingredient
-             list from the label (in order) — the estimator handles the rest.`}
+          : `Barcode ${barcode} wasn't found. Photograph the ingredient list, or type it in —
+             the estimator handles the rest.`}
       </div>
       <div className="card">
         <label className="field">Product name
           <input value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Store-brand granola" />
         </label>
+        <input ref={fileRef} type="file" accept="image/*" capture="environment" hidden
+          onChange={e => {
+            const f = e.target.files?.[0];
+            if (f) handlePhoto(f);
+            e.target.value = '';
+          }} />
+        <button className="secondary" style={{ marginBottom: 10 }} disabled={ocr.busy}
+          onClick={() => fileRef.current?.click()}>
+          {ocr.busy
+            ? `Reading label… ${Math.round(ocr.progress * 100)}%`
+            : '📷 Photograph ingredient label'}
+        </button>
+        {ocr.busy && <div className="progressbar"><div style={{ width: `${Math.round(ocr.progress * 100)}%` }} /></div>}
+        {ocr.error && <div className="notice">{ocr.error}</div>}
+        {ocr.done && <div className="notice">Label read — check it against the package and fix any OCR slips before saving.</div>}
         <label className="field">Ingredients, comma-separated, label order
           <textarea rows={5} value={text} onChange={e => setText(e.target.value)}
             placeholder="whole grain oats, sugar, canola oil, honey, salt, natural flavor" />

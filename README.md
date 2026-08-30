@@ -15,9 +15,11 @@ npm run dev        # http://localhost:5173  (camera works on localhost)
 npm run build      # production bundle in dist/
 ```
 
-`npx tsx test/inference.test.ts` runs the synthetic-data validation of the
-inference engine (attribution, trigger recovery, confounder rejection,
-cold-start gating, mass estimation, trigger mapping).
+`npm test` runs the synthetic-data validation of the inference engine
+(attribution, trigger recovery, confounder rejection, cold-start gating,
+mass estimation, trigger mapping) plus the OCR label-parser suite (header
+and section handling, allergen statements, sub-ingredient preservation,
+mass conservation).
 
 ## Deploying
 
@@ -60,8 +62,23 @@ Once served over HTTPS, "Add to Home Screen" installs it as a PWA (manifest
 `BarcodeDetector` API (Chrome/Android) with a ZXing fallback (iOS Safari,
 Firefox), plus manual digit entry. The barcode is looked up in Open Food
 Facts (v2 API): ingredients (taxonomized), allergen tags, nutriments,
-serving size. Products not in OFF can be entered by hand from the label;
-everything is cached locally.
+serving size. Products not in OFF can be **photographed** — the label goes
+through on-device OCR (`src/lib/ocr.ts`, Tesseract.js) and the recognized
+ingredient list is parsed into the same pipeline — or typed by hand.
+Everything is cached locally.
+
+The OCR parser handles what real labels throw at it: `INGREDIENTS:` headers,
+line-wrapped and hyphenated words, period-separated lists, `M|LK`-style
+bar misreads, and trailing nutrition/distributor text. A `Contains: …`
+allergen statement is captured and folded back into the list, while
+`contains 2% or less of:` is recognized as the *ingredient separator* it
+actually is — everything after it is kept, not swallowed. OCR output is
+always shown in an editable box before saving, since recognition is
+imperfect and the user can see the package.
+
+Tesseract is dynamically imported, so the ~2 MB wasm core and language data
+are fetched (from jsDelivr) only when someone first photographs a label —
+scanning and the rest of the app stay lazy and work offline.
 
 > Note: OFF was verified against its documented API schema, not called live
 > from the build sandbox (its egress proxy blocks the domain). The API is
@@ -77,6 +94,15 @@ typical fractions — salt ~1.2%, leavening ~1.5%, preservatives ~0.1%,
 flavors/colors/vitamins trace — then projects onto the monotonic
 label-order constraint and renormalizes. Rough by design; the model only
 consumes log-dose, so rank errors compress.
+
+Compound ingredients are split rather than flattened away: `emulsifier (soy
+lecithin)` becomes a soy exposure, and `chocolate chips (sugar, cocoa mass,
+milk fat)` yields three entries that each also inherit the parent's groups.
+Only the leaves carry mass, so totals still sum to 100% with no double
+counting. Trace-level entries matter — a sensitive user reacts to the 0.4%
+lecithin, not just the headline ingredients — so nothing on the label is
+dropped for being small, and every parsed ingredient carries a nonzero mass
+so it registers as a real exposure.
 
 **Trigger groups** (`src/lib/triggers.ts`). Raw ingredient strings are too
 sparse to learn from, so ingredients map to ~44 canonical groups: the major
@@ -117,8 +143,9 @@ to issue verdicts until ≥10 eat events including ≥3 reactive and ≥3 clean
   cap add ios android`, then swap `src/lib/scanner.ts` for
   `@capacitor-mlkit/barcode-scanning` (one file). Everything else ships
   as-is.
-- **OCR fallback**: photograph the label → Tesseract.js or a cloud OCR →
-  feed text into the existing `productFromManualEntry`.
+- **Better OCR**: the current pass is plain Tesseract on a downscaled photo.
+  Perspective correction and adaptive thresholding would help curved
+  packaging; a cloud OCR would beat it on low-contrast foil labels.
 - **Better model, later**: with a few hundred events, replace LR with
   gradient-boosted trees or a hierarchical Bayesian dose-response model
   (per-group logistic dose curves with partial pooling across symptom

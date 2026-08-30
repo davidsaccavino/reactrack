@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "tsx test/inference.test.ts"
+    "test": "tsx test/inference.test.ts && tsx test/ocr.test.ts"
   },
   "dependencies": {
     "@zxing/browser": "^0.2.1",
@@ -16,7 +16,8 @@
     "dexie": "^4.4.5",
     "dexie-react-hooks": "^4.4.0",
     "react": "^19.2.8",
-    "react-dom": "^19.2.8"
+    "react-dom": "^19.2.8",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "@types/node": "^24.13.3",
