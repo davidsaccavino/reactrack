@@ -23,14 +23,26 @@ interface OffIngredient {
   ingredients?: OffIngredient[]; // nested sub-ingredients
 }
 
-/** Flatten OFF's nested ingredient tree, preserving order. Sub-ingredients
- * are kept (they matter for triggers) but only leaf nodes carry mass. */
-function flattenIngredients(list: OffIngredient[], out: OffIngredient[] = []): OffIngredient[] {
+interface FlatIngredient {
+  ing: OffIngredient;
+  /** Enclosing compound ingredients, outermost first. */
+  ancestors: OffIngredient[];
+}
+
+/** Flatten OFF's nested ingredient tree, preserving order. Only leaf nodes
+ * carry mass (so totals stay at 100%), but each leaf remembers its
+ * ancestors: a compound ingredient's own trigger groups ("chocolate chips"
+ * → cocoa) must not be lost just because it was broken into parts. */
+function flattenIngredients(
+  list: OffIngredient[],
+  ancestors: OffIngredient[] = [],
+  out: FlatIngredient[] = []
+): FlatIngredient[] {
   for (const ing of list) {
     if (ing.ingredients?.length) {
-      flattenIngredients(ing.ingredients, out);
+      flattenIngredients(ing.ingredients, [...ancestors, ing], out);
     } else {
-      out.push(ing);
+      out.push({ ing, ancestors });
     }
   }
   return out;
@@ -48,22 +60,27 @@ export async function lookupProduct(barcode: string): Promise<Product | null> {
   const rawIngredients: OffIngredient[] = Array.isArray(p.ingredients) ? p.ingredients : [];
   const flat = flattenIngredients(rawIngredients);
 
-  const texts = flat.map(i => i.text || (i.id ?? '').replace(/^[a-z]{2}:/, '').replace(/-/g, ' '));
-  const offPercents = flat.map(i =>
-    typeof i.percent === 'number' ? i.percent :
-    typeof i.percent_estimate === 'number' ? i.percent_estimate : undefined
+  const displayText = (i: OffIngredient) =>
+    i.text || (i.id ?? '').replace(/^[a-z]{2}:/, '').replace(/-/g, ' ');
+  const texts = flat.map(f => displayText(f.ing));
+  const offPercents = flat.map(f =>
+    typeof f.ing.percent === 'number' ? f.ing.percent :
+    typeof f.ing.percent_estimate === 'number' ? f.ing.percent_estimate : undefined
   );
   const { fracs, sources } = estimateMassFractions(texts, offPercents);
 
   const allergenTags: string[] = Array.isArray(p.allergens_tags) ? p.allergens_tags : [];
 
-  const ingredients: IngredientInfo[] = flat.map((ing, i) => ({
+  const ingredients: IngredientInfo[] = flat.map(({ ing, ancestors }, i) => ({
     id: ing.id ?? `text:${texts[i].toLowerCase().replace(/\s+/g, '-')}`,
-    text: texts[i],
+    text: ancestors.length ? `${texts[i]} (in ${displayText(ancestors[ancestors.length - 1])})` : texts[i],
     rank: i,
     percentEstimate: offPercents[i],
     massFrac: fracs[i] ?? 0,
-    groups: groupsForIngredient(ing.id ?? '', texts[i]),
+    groups: unionGroups(
+      groupsForIngredient(ing.id ?? '', texts[i]),
+      ...ancestors.map(a => groupsForIngredient(a.id ?? '', displayText(a)))
+    ),
     estimateSource: sources[i] ?? 'rank-model',
   }));
 
@@ -109,18 +126,91 @@ export async function lookupProduct(barcode: string): Promise<Product | null> {
   };
 }
 
-/** Build a Product from a hand-typed ingredient list (OCR/manual fallback). */
-export function productFromManualEntry(barcode: string, name: string, ingredientsText: string): Product {
-  const texts = ingredientsText
-    .split(/[,;]|\band\b/i)
-    .map(s => s.replace(/\(.*?\)/g, ' ').trim())
+const unionGroups = (...lists: string[][]): string[] => [...new Set(lists.flat())];
+
+/** Split an ingredient list on separators that sit outside any bracket, so
+ * "flour (wheat, niacin), sugar" yields two items rather than three. */
+function splitTopLevel(text: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of text) {
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && (ch === ',' || ch === ';')) { out.push(cur); cur = ''; continue; }
+    cur += ch;
+  }
+  out.push(cur);
+  return out
+    // " and " only separates when there's no bracket group to confuse it
+    .flatMap(s => (/[([]/.test(s) ? [s] : s.split(/\band\b/i)))
+    .map(s => s.trim())
     .filter(Boolean);
-  const { fracs, sources } = estimateMassFractions(texts);
-  const ingredients: IngredientInfo[] = texts.map((t, i) => ({
-    id: `text:${t.toLowerCase().replace(/\s+/g, '-')}`,
-    text: t, rank: i, massFrac: fracs[i], groups: groupsForIngredient('', t),
-    estimateSource: sources[i],
-  }));
+}
+
+/** Peel one bracket level: "chips (sugar, cocoa)" → parent + sub-ingredients. */
+function splitSubIngredients(item: string): { parent: string; children: string[] } {
+  let depth = 0;
+  let parent = '';
+  let inner = '';
+  for (const ch of item) {
+    if (ch === '(' || ch === '[') {
+      depth++;
+      if (depth === 1) continue; // drop the outermost bracket itself
+    } else if (ch === ')' || ch === ']') {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) { inner += ', '; continue; }
+    }
+    if (depth === 0) parent += ch; else inner += ch;
+  }
+  return { parent: parent.replace(/\s+/g, ' ').trim(), children: splitTopLevel(inner) };
+}
+
+interface Leaf { text: string; ancestors: string[] }
+
+/** Recursively resolve an item to its leaf sub-ingredients, remembering the
+ * compound ingredients they came from. */
+function leavesOf(item: string, ancestors: string[] = []): Leaf[] {
+  const { parent, children } = splitSubIngredients(item);
+  if (!children.length) return parent ? [{ text: parent, ancestors }] : [];
+  const next = parent ? [...ancestors, parent] : ancestors;
+  return children.flatMap(c => leavesOf(c, next));
+}
+
+/** Build a Product from a hand-typed ingredient list (OCR/manual fallback).
+ * Parenthesized sub-ingredients are kept as their own entries — they carry
+ * real trigger signal ("emulsifier (soy lecithin)" is a soy exposure) even
+ * though they sit at the trace end of the list. */
+export function productFromManualEntry(barcode: string, name: string, ingredientsText: string): Product {
+  const items = splitTopLevel(ingredientsText);
+  // Label order describes the top-level items, so rank them by their own
+  // names; a compound item then splits its mass across its parts.
+  const topNames = items.map(it => splitSubIngredients(it).parent || it);
+  const { fracs, sources } = estimateMassFractions(topNames);
+
+  const ingredients: IngredientInfo[] = [];
+  items.forEach((item, i) => {
+    const leaves = leavesOf(item);
+    if (!leaves.length) return;
+    const share = leaves.length > 1
+      ? estimateMassFractions(leaves.map(l => l.text)).fracs
+      : [1];
+    leaves.forEach((leaf, j) => {
+      ingredients.push({
+        id: `text:${leaf.text.toLowerCase().replace(/\s+/g, '-')}`,
+        text: leaf.ancestors.length
+          ? `${leaf.text} (in ${leaf.ancestors[leaf.ancestors.length - 1]})`
+          : leaf.text,
+        rank: ingredients.length,
+        massFrac: (fracs[i] ?? 0) * (share[j] ?? 0),
+        groups: unionGroups(
+          groupsForIngredient('', leaf.text),
+          ...leaf.ancestors.map(a => groupsForIngredient('', a))
+        ),
+        estimateSource: sources[i],
+      });
+    });
+  });
   return {
     barcode: barcode || `manual:${Date.now()}`,
     name: name || 'Manual entry',
