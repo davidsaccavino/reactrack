@@ -1,0 +1,18 @@
+{
+  "appId": "io.github.davidsaccavino.reactrack",
+  "appName": "ReacTrack",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_reactrack",
+      "iconColor": "#4da3ff"
+    },
+    "SystemBars": {
+      "style": "DARK",
+      "initialViewportFitValueHint": "cover"
+    }
+  }
+}

@@ -7,6 +7,8 @@ import InsightsPage from './pages/InsightsPage';
 import HistoryPage from './pages/HistoryPage';
 import SettingsPage from './pages/SettingsPage';
 import { useModel } from './hooks';
+import { isNative } from './lib/platform';
+import { parseReminder } from './lib/reminderSchedule';
 
 const TABS = [
   { key: 'scan', label: 'Scan', icon: '📷' },
@@ -22,10 +24,21 @@ export default function App() {
   const model = useModel();
   // Re-derive stored products and meals if the ingredient mapping changed.
   useEffect(() => { ensureMappingCurrent().catch(e => console.error('remap failed', e)); }, []);
+  // Native app: tapping a check-in reminder opens the Log tab.
+  useEffect(() => {
+    if (!isNative) return;
+    let off: (() => void) | undefined, cancelled = false;
+    import('./lib/reminders')
+      .then(m => m.onReminderTapped(() => setTab('log')))
+      .then(f => { if (cancelled) f(); else off = f; })
+      .catch(e => console.error('reminder listener failed', e));
+    return () => { cancelled = true; off?.(); };
+  }, []);
 
   return (
     <>
       <main className="app-main">
+        {isNative && <ReminderSync />}
         <BackupReminder onOpen={() => setTab('settings')} />
         {tab === 'scan' && <ScanPage model={model} />}
         {tab === 'log' && <LogPage />}
@@ -62,11 +75,28 @@ function BackupReminder({ onOpen }: { onOpen: () => void }) {
   return (
     <div className="notice">
       {state.last ? 'It has been over two weeks since your last backup.' : "Your logs aren't backed up yet."}{' '}
-      They live only in this browser.
+      {isNative ? 'They live only on this phone.' : 'They live only in this browser.'}
       <div className="row" style={{ marginTop: 8 }}>
         <button className="primary" onClick={onOpen}>Back up now</button>
         <button className="secondary" onClick={() => setMeta('backupSnoozeUntil', now + 7 * 86400_000)}>In a week</button>
       </div>
     </div>
   );
+}
+
+/** Keeps the scheduled check-in reminders in step with the setting and with
+ * check-ins (a day you've checked in gets no reminder). Native app only. */
+function ReminderSync() {
+  const data = useLiveQuery(async () => {
+    const [setting, checkins] = await Promise.all([db.meta.get('checkinReminder'), db.checkins.toArray()]);
+    return { settings: parseReminder(setting?.value), days: checkins.map(c => c.day).sort() };
+  }, []);
+  const key = data ? JSON.stringify(data) : null;
+  useEffect(() => {
+    if (!data) return;
+    import('./lib/reminders')
+      .then(m => m.syncReminders(data.settings, new Set(data.days)))
+      .catch(e => console.error('scheduling reminders failed', e));
+  }, [key]);
+  return null;
 }

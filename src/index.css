@@ -16,7 +16,7 @@
 html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); }
 #root { max-width: 560px; margin: 0 auto; min-height: 100dvh; display: flex; flex-direction: column; }
 
-.app-main { flex: 1; padding: 14px 14px 84px; }
+.app-main { flex: 1; padding: calc(14px + env(safe-area-inset-top)) 14px 84px; }
 h1 { font-size: 1.15rem; margin: 4px 0 14px; letter-spacing: 0.2px; }
 h2 { font-size: 0.95rem; margin: 18px 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
 

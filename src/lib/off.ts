@@ -2,11 +2,14 @@
 import type { Product, IngredientInfo } from '../types';
 import { groupsForIngredient, groupsForAllergenTags, GROUP_LABEL } from './triggers';
 import { estimateMassFractions } from './massEstimate';
+import { OFF_USER_AGENT } from './appInfo';
+import { isNative } from './platform';
 
 const OFF_BASE = 'https://world.openfoodfacts.org';
 
-// OFF asks for a descriptive User-Agent; browsers won't let us set UA, but
-// they accept app identification via a custom param-free polite usage.
+// OFF asks apps to identify themselves with a User-Agent of the form
+// "AppName/Version (contact)". Browsers don't allow setting User-Agent, so
+// only the native build sends it (through Capacitor's native HTTP client).
 const FIELDS = [
   'code', 'product_name', 'brands', 'image_front_small_url', 'image_front_url',
   'serving_quantity', 'serving_size',
@@ -98,13 +101,33 @@ function ingredientsFromOffNodes(nodes: IngNode[], allergenTags: string[]): Ingr
   return ingredients;
 }
 
+/** GET a JSON document: native HTTP with our User-Agent in the app, fetch on the web. */
+async function getJson(url: string): Promise<{ status: number; data: unknown }> {
+  if (isNative) {
+    const { CapacitorHttp } = await import('@capacitor/core');
+    const res = await CapacitorHttp.get({
+      url,
+      headers: { Accept: 'application/json', 'User-Agent': OFF_USER_AGENT },
+      connectTimeout: 15_000,
+      readTimeout: 20_000,
+    });
+    let data: unknown = res.data;
+    if (typeof data === 'string') {
+      try { data = JSON.parse(data); } catch { data = null; }
+    }
+    return { status: res.status, data };
+  }
+  const res = await fetch(url, { headers: { Accept: 'application/json' } });
+  return { status: res.status, data: res.ok ? await res.json() : null };
+}
+
 export async function lookupProduct(barcode: string): Promise<Product | null> {
   const url = `${OFF_BASE}/api/v2/product/${encodeURIComponent(barcode)}.json?fields=${FIELDS}`;
-  const res = await fetch(url, { headers: { Accept: 'application/json' } });
+  const res = await getJson(url);
   if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`Open Food Facts error ${res.status}`);
-  const data = await res.json();
-  if (data.status === 0 || !data.product) return null;
+  if (res.status < 200 || res.status >= 300) throw new Error(`Open Food Facts error ${res.status}`);
+  const data = res.data as { status?: number; product?: any } | null;
+  if (!data || data.status === 0 || !data.product) return null;
   const p = data.product;
 
   const tree = offToNodes(Array.isArray(p.ingredients) ? p.ingredients : []);

@@ -54,6 +54,49 @@ build`, output `dist/`. Leave `BASE_PATH` unset — it defaults to `/`.
 Once served over HTTPS, "Add to Home Screen" installs it as a PWA (manifest
 + service worker included; app shell works offline, lookups need network).
 
+## Native app (Capacitor)
+
+The same code ships as an Android and iOS app through
+[Capacitor](https://capacitorjs.com) (`android/`, `ios/`,
+`capacitor.config.json`). Needs Node 24 or newer (Capacitor CLI 9).
+
+```bash
+npm install
+npm run build && npx cap sync      # copy the web build + plugins into android/ and ios/
+npx cap open android               # Android Studio; or: cd android && ./gradlew assembleDebug
+npx cap open ios                   # Xcode, on a Mac (runs `pod install` on sync)
+```
+
+CI builds a debug APK on every pull request and attaches it to the run as
+`reactrack-debug-apk`, so you can sideload it without Android Studio.
+
+What the native build changes:
+
+- **Scanning** uses Google ML Kit (`@capacitor-mlkit/barcode-scanning`)
+  through its own scanner screen: the Google code scanner on Android (no
+  camera permission; the module comes from Google Play services and
+  downloads on first use for sideloaded builds), ML Kit on iOS. The web
+  build keeps `BarcodeDetector`/ZXing.
+- **Storage**: IndexedDB stays the working store, and every table is also
+  saved to JSON files in the app's private storage (two alternating files
+  per table, so a crash mid-write can't lose the last good copy). If the OS
+  ever clears the web view's storage, the app restores from those files on
+  the next launch. SQLite was the first choice, but the maintained SQLite
+  plugin is Swift Package Manager-only on iOS while ML Kit ships only for
+  CocoaPods, so they can't share one iOS project. Uninstalling the app
+  removes both copies; export regularly. To move logs from the web version,
+  export there and import the file in the app (the format is unchanged).
+- **Export** opens the system share sheet (save to Files/Drive, email…).
+- **Check-in reminder**: optional daily local notification (Settings → Data)
+  on days you haven't checked in yet; tapping it opens the Log tab.
+- **Open Food Facts** requests go through Capacitor's native HTTP client
+  with `User-Agent: ReacTrack/<version> (<contact>)`, as OFF asks. Set the
+  contact in `src/lib/appInfo.ts` (`OFF_CONTACT`) before you ship.
+- No service worker in the app (its files ship inside the app).
+
+The iOS project uses CocoaPods because ML Kit requires it; it has not been
+built yet (that needs a Mac with Xcode).
+
 ## How it works
 
 **Scan → product.** Camera barcode scanning uses the native
@@ -137,10 +180,9 @@ are re-derived on import.
 
 ## Roadmap / upgrade paths
 
-- **App store**: the codebase is Capacitor-ready — `npx cap init && npx
-  cap add ios android`, then swap `src/lib/scanner.ts` for
-  `@capacitor-mlkit/barcode-scanning` (one file). Everything else ships
-  as-is.
+- **App store**: the Capacitor projects exist (see Native app). Still to do
+  for a store release: signing keys, store listings, app icons and splash
+  screens (`@capacitor/assets` can generate them).
 - **OCR fallback**: photograph the label → Tesseract.js or a cloud OCR →
   feed text into the existing `productFromManualEntry`.
 - **Better model, later**: with months of data, a hierarchical dose-response
