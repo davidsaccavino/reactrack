@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "tsx test/inference.test.ts"
+    "test": "tsx test/inference.test.ts && tsx test/mapping.test.ts && tsx test/sim.test.ts"
   },
   "dependencies": {
     "@zxing/browser": "^0.2.1",

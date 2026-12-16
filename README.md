@@ -76,7 +76,7 @@ distributes mass with Zipf-like decay, with *anchor ingredients* pinned to
 typical fractions — salt ~1.2%, leavening ~1.5%, preservatives ~0.1%,
 flavors/colors/vitamins trace — then projects onto the monotonic
 label-order constraint and renormalizes. Rough by design; the model only
-consumes log-dose, so rank errors compress.
+uses doses through two coarse tiers, so rank errors mostly wash out.
 
 **Trigger groups** (`src/lib/triggers.ts`). Raw ingredient strings are too
 sparse to learn from, so ingredients map to ~44 canonical groups: the major
@@ -87,29 +87,53 @@ dyes, artificial sweeteners…), and pharmacologically active foods
 (histamine-rich/fermented, caffeine, cocoa). Evidence accumulates per
 group across products.
 
-**Logging.** "I ate this" records an eat event with per-group gram
-exposures for the portion. Reactions are logged with symptom, severity,
-and onset time; each symptom has a physiologically plausible onset window
-(hives 0.15–3 h … constipation 8–48 h) used for attribution: an eat event
-is labeled reactive if any reaction's window reaches back to it.
+**Logging.** "I ate this" records a meal (with an editable time) and its
+per-group gram exposures for the portion. Meals you didn't scan can be
+logged from the Log tab: their ingredients are unknown, so they never count
+for or against a group, but they take their share of the blame for a
+symptom that follows them. Symptoms are logged with severity and onset
+time. An end-of-day check-in ("did you log all of today's symptoms?")
+marks a day as complete; only checked-in days count as evidence, so a
+forgotten log isn't read as a symptom-free day. Days before the first
+check-in are treated as complete.
 
-**Inference** (`src/lib/inference.ts`) — two estimators over the same
-event-level dataset, retrained on-device in milliseconds whenever data
-changes:
+**Inference** (`src/lib/inference.ts`, run in a Web Worker):
 
-1. *Per-group counting with Jeffreys Beta(½,½) posteriors* — transparent
-   and calibrated at small n. A group is called a suspect only when its
-   95% credible interval on p(reaction | exposed) clears the unexposed
-   baseline with enough exposures (this is the confidence gate).
-2. *L2-regularized logistic regression* over log-dose features — handles
-   co-occurring ingredients that 2×2 tables confound (in the synthetic
-   test, gluten co-occurs with milk in every reactive meal and is
-   correctly not flagged). Regularization relaxes as data grows.
+- Symptoms are split into classes (gut, skin, headache/fatigue, other) and
+  each class is tested on its own.
+- Each symptom spreads credit over the meals before it, weighted by a
+  time-since-eating curve that peaks at the symptom's typical onset
+  (hives 0.15–3 h … constipation 8–48 h) and by severity.
+- For every group (and a "larger amounts" version of it, cut at your
+  median dose), the score is a two-sample z of credit for meals with
+  vs. without the group.
+- One family-wise check covers all groups at once: symptom days are
+  shifted circularly against meal days (all shifts, or 199 of them), and a
+  group is a suspect only if its z beats the maximum z across groups in at
+  least 95% of shifts. Day-level shifts keep each day's meals and each
+  day's symptoms intact, so streaks (a stomach bug) don't fake a pattern.
+- After the strongest suspect, the rest are re-tested without the meals
+  that contain it (up to 3 suspects). Groups you almost never eat apart are
+  reported as one set, since the logs can't separate them.
+- Nothing is named before 20 days, 20 scanned meals and 3 symptoms; with
+  fewer shifts than that a 5% check isn't possible.
 
-The scan-time verdict combines both: LR probability vs. your baseline
-rate, escalated by any high-confidence counting suspect. The model refuses
-to issue verdicts until ≥10 eat events including ≥3 reactive and ≥3 clean
-("Model still learning").
+The scan verdict is "high" only when the product contains a whole suspect
+(set) in at least half the smallest amounts that were followed by symptoms
+before; smaller amounts and partial sets get "caution". A product without
+suspects is "low", which means untested, not cleared.
+
+**Tests.** `npm test` runs engine unit tests, a 287-string ingredient
+mapping corpus, and rate tests over 200 simulated users per scenario
+(`test/sim/`): with no trigger, 3.5% of users get any suspect at 30 days
+(5.5% at 90); a planted milk trigger is found in 100% at 30 days.
+
+**Storage.** Data stays in IndexedDB on the device. The app asks the
+browser to keep it (`navigator.storage.persist()`), shows whether it was
+granted, and reminds you to export every two weeks. When the ingredient
+mapping changes (`MAPPING_VERSION`), stored products and meals are
+re-derived on startup; exports carry the mapping version and older files
+are re-derived on import.
 
 ## Roadmap / upgrade paths
 
@@ -119,11 +143,9 @@ to issue verdicts until ≥10 eat events including ≥3 reactive and ≥3 clean
   as-is.
 - **OCR fallback**: photograph the label → Tesseract.js or a cloud OCR →
   feed text into the existing `productFromManualEntry`.
-- **Better model, later**: with a few hundred events, replace LR with
-  gradient-boosted trees or a hierarchical Bayesian dose-response model
-  (per-group logistic dose curves with partial pooling across symptom
-  types). The dataset builder (`buildDataset`) already produces the right
-  training frame.
+- **Better model, later**: with months of data, a hierarchical dose-response
+  model (per-group dose curves with partial pooling across symptom types)
+  could replace the two dose tiers.
 - **Sharing with testers**: JSON export/import exists (Settings). For a
   hosted multi-user version, add auth + per-user storage; keep models
   per-user.

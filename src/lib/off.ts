@@ -1,6 +1,6 @@
 // Open Food Facts client + normalization into our Product shape.
 import type { Product, IngredientInfo } from '../types';
-import { groupsForIngredient, groupsForAllergenTags } from './triggers';
+import { groupsForIngredient, groupsForAllergenTags, GROUP_LABEL } from './triggers';
 import { estimateMassFractions } from './massEstimate';
 
 const OFF_BASE = 'https://world.openfoodfacts.org';
@@ -23,17 +23,79 @@ interface OffIngredient {
   ingredients?: OffIngredient[]; // nested sub-ingredients
 }
 
-/** Flatten OFF's nested ingredient tree, preserving order. Sub-ingredients
- * are kept (they matter for triggers) but only leaf nodes carry mass. */
-function flattenIngredients(list: OffIngredient[], out: OffIngredient[] = []): OffIngredient[] {
-  for (const ing of list) {
-    if (ing.ingredients?.length) {
-      flattenIngredients(ing.ingredients, out);
-    } else {
-      out.push(ing);
-    }
-  }
+/** One node of an ingredient list, possibly with sub-ingredients. */
+export interface IngNode {
+  id?: string;        // OFF taxonomy id, when known
+  text: string;
+  percent?: number;   // OFF percent / percent_estimate (0-100)
+  children: IngNode[];
+}
+
+function offToNodes(list: OffIngredient[]): IngNode[] {
+  return list.map(i => ({
+    id: i.id,
+    text: i.text || (i.id ?? '').replace(/^[a-z]{2}:/, '').replace(/-/g, ' '),
+    percent: typeof i.percent === 'number' ? i.percent
+      : typeof i.percent_estimate === 'number' ? i.percent_estimate : undefined,
+    children: Array.isArray(i.ingredients) ? offToNodes(i.ingredients) : [],
+  }));
+}
+
+interface Leaf { node: IngNode; groups: string[]; frac?: number }
+
+/**
+ * Flatten to leaves (only leaves carry mass). A compound ingredient's own
+ * groups go to its first leaf when none of its leaves already carries them,
+ * so "enriched flour (niacin, reduced iron)" still counts as gluten while
+ * "milk chocolate (sugar, cocoa butter, milk)" doesn't smear milk over sugar.
+ * With parentFrac set, mass is split hierarchically with the rank model.
+ */
+function flattenNodes(nodes: IngNode[], parentFrac?: number): Leaf[] {
+  const fr = parentFrac == null ? undefined : estimateMassFractions(nodes.map(n => n.text)).fracs;
+  const out: Leaf[] = [];
+  nodes.forEach((n, i) => {
+    const own = groupsForIngredient(n.id ?? '', n.text);
+    const frac = fr ? fr[i] * parentFrac! : undefined;
+    if (!n.children.length) { out.push({ node: n, groups: own, frac }); return; }
+    const leaves = flattenNodes(n.children, frac);
+    if (!leaves.length) { out.push({ node: n, groups: own, frac }); return; }
+    const missing = own.filter(g => !leaves.some(l => l.groups.includes(g)));
+    if (missing.length) leaves[0].groups = [...new Set([...leaves[0].groups, ...missing])];
+    out.push(...leaves);
+  });
   return out;
+}
+
+/** Add declared allergens (OFF tags, a label's "Contains:" line) that no
+ * ingredient matched, as a small trace so the group isn't missed. */
+function addDeclared(ingredients: IngredientInfo[], declaredGroups: string[]) {
+  const covered = new Set(ingredients.flatMap(i => i.groups));
+  for (const tg of new Set(declaredGroups)) {
+    if (covered.has(tg)) continue;
+    ingredients.push({
+      id: `allergen:${tg}`, text: `(declared allergen: ${GROUP_LABEL[tg] ?? tg})`, rank: ingredients.length,
+      massFrac: 0.005, groups: [tg], estimateSource: 'rank-model',
+    });
+  }
+}
+
+const slug = (t: string) => `text:${t.toLowerCase().replace(/\s+/g, '-')}`;
+
+function ingredientsFromOffNodes(nodes: IngNode[], allergenTags: string[]): IngredientInfo[] {
+  const leaves = flattenNodes(nodes);
+  const texts = leaves.map(l => l.node.text);
+  const { fracs, sources } = estimateMassFractions(texts, leaves.map(l => l.node.percent));
+  const ingredients: IngredientInfo[] = leaves.map((l, i) => ({
+    id: l.node.id ?? slug(texts[i]),
+    text: texts[i],
+    rank: i,
+    percentEstimate: l.node.percent,
+    massFrac: fracs[i] ?? 0,
+    groups: l.groups,
+    estimateSource: sources[i] ?? 'rank-model',
+  }));
+  addDeclared(ingredients, groupsForAllergenTags(allergenTags));
+  return ingredients;
 }
 
 export async function lookupProduct(barcode: string): Promise<Product | null> {
@@ -45,41 +107,14 @@ export async function lookupProduct(barcode: string): Promise<Product | null> {
   if (data.status === 0 || !data.product) return null;
   const p = data.product;
 
-  const rawIngredients: OffIngredient[] = Array.isArray(p.ingredients) ? p.ingredients : [];
-  const flat = flattenIngredients(rawIngredients);
-
-  const texts = flat.map(i => i.text || (i.id ?? '').replace(/^[a-z]{2}:/, '').replace(/-/g, ' '));
-  const offPercents = flat.map(i =>
-    typeof i.percent === 'number' ? i.percent :
-    typeof i.percent_estimate === 'number' ? i.percent_estimate : undefined
-  );
-  const { fracs, sources } = estimateMassFractions(texts, offPercents);
-
+  const tree = offToNodes(Array.isArray(p.ingredients) ? p.ingredients : []);
   const allergenTags: string[] = Array.isArray(p.allergens_tags) ? p.allergens_tags : [];
-
-  const ingredients: IngredientInfo[] = flat.map((ing, i) => ({
-    id: ing.id ?? `text:${texts[i].toLowerCase().replace(/\s+/g, '-')}`,
-    text: texts[i],
-    rank: i,
-    percentEstimate: offPercents[i],
-    massFrac: fracs[i] ?? 0,
-    groups: groupsForIngredient(ing.id ?? '', texts[i]),
-    estimateSource: sources[i] ?? 'rank-model',
-  }));
-
-  // Allergen tags can imply groups not caught by text matching (e.g. cryptic
-  // derivatives). Attach them to the first matching ingredient, or as a
-  // zero-rank trace if no ingredient matched.
-  const tagGroups = groupsForAllergenTags(allergenTags);
-  const covered = new Set(ingredients.flatMap(i => i.groups));
-  for (const tg of tagGroups) {
-    if (!covered.has(tg)) {
-      ingredients.push({
-        id: `allergen:${tg}`, text: `(declared allergen: ${tg})`, rank: ingredients.length,
-        massFrac: 0.005, groups: [tg], estimateSource: 'rank-model',
-      });
-    }
-  }
+  const ingredients = tree.length
+    ? ingredientsFromOffNodes(tree, allergenTags)
+    : p.ingredients_text
+      // OFF has the label text but couldn't parse it: use our own parser
+      ? ingredientsFromText(p.ingredients_text, allergenTags)
+      : ingredientsFromOffNodes([], allergenTags);
 
   const n = p.nutriments ?? {};
   const servingGrams = typeof p.serving_quantity === 'number' ? p.serving_quantity
@@ -92,6 +127,7 @@ export async function lookupProduct(barcode: string): Promise<Product | null> {
     imageUrl: p.image_front_small_url || p.image_front_url || undefined,
     servingGrams,
     ingredients,
+    ingredientTree: tree.length ? tree : undefined,
     allergenTags,
     ingredientsText: p.ingredients_text || undefined,
     nutriments: {
@@ -109,24 +145,106 @@ export async function lookupProduct(barcode: string): Promise<Product | null> {
   };
 }
 
+// ---------- label text parser (manual entry, OCR later) ----------
+
+const SMALL_AMOUNT_PHRASE = new RegExp(
+  String.raw`\b(?:contains\s+)?(?:(?:less\s+than\s+)?\d+(?:\.\d+)?\s*%\s+or\s+less\s+of|less\s+than\s+\d+(?:\.\d+)?\s*%\s+of)` +
+  String.raw`(?:\s+each)?(?:\s+of)?(?:\s+the\s+following)?(?:\s+ingredients)?\s*:?`, 'gi');
+
+/**
+ * Parse a label's ingredient statement into a tree. Splits only on top-level
+ * separators (commas, semicolons, colons, sentence ends), so
+ * "enriched flour (wheat flour, niacin, reduced iron)" stays one ingredient
+ * with three sub-ingredients, and "and" never splits ("bread and butter
+ * pickles", "soybean and/or canola oil"). A single-item parenthetical is an
+ * annotation and stays in the name: "whey (milk)", "lecithin (soy)".
+ * Returns the allergen words from a trailing "Contains: ..." statement.
+ */
+export function parseIngredientText(raw: string): { nodes: IngNode[]; declared: string[] } {
+  let text = raw.replace(/\s+/g, ' ').trim().replace(/^ingredients?\s*:\s*/i, '');
+  const declared: string[] = [];
+  // "may contain..." / facility statements: traces aren't used yet, drop them
+  const mayIdx = text.search(/\b(?:may\s+contain|manufactured\s+(?:in|on)|processed\s+in|made\s+in\s+a\s+facility)/i);
+  if (mayIdx >= 0) text = text.slice(0, mayIdx);
+  // allergen statement: "Contains: milk, soy." or a final "CONTAINS MILK AND SOY"
+  const cm = /(?:^|[.;]\s*|\s)contains\s*:?\s+(?!(?:\d|less\b|one\b|two\b|no\b|added\b))([^()]*)$/i.exec(text);
+  if (cm && (/contains\s*:/i.test(cm[0]) || /^[.;]/.test(cm[0].trim()) || cm.index === 0)) {
+    declared.push(...cm[1].split(/,|;|\band\b|&/i).map(w => w.replace(/[.*]/g, '').trim()).filter(Boolean));
+    text = text.slice(0, cm.index);
+  }
+  text = text.replace(SMALL_AMOUNT_PHRASE, ',');
+
+  const parse = (s: string): IngNode[] => {
+    const items: string[] = [];
+    let depth = 0, cur = '';
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if ('([{'.includes(ch)) depth++;
+      if (')]}'.includes(ch)) depth = Math.max(0, depth - 1);
+      const sentenceEnd = ch === '.' && depth === 0 && !/\d/.test(s[i + 1] ?? '');
+      if (depth === 0 && (ch === ',' || ch === ';' || ch === ':' || sentenceEnd)) { items.push(cur); cur = ''; continue; }
+      cur += ch;
+    }
+    items.push(cur);
+    const nodes: IngNode[] = [];
+    for (const item of items) {
+      const t = item.trim().replace(/^(?:and|&)\s+/i, '').replace(/[*†‡]+/g, '').trim();
+      if (!t) continue;
+      const open = t.search(/[([{]/);
+      if (open < 0) { nodes.push({ text: t, children: [] }); continue; }
+      // find the matching close of the first group
+      let d = 0, close = -1;
+      for (let i = open; i < t.length; i++) {
+        if ('([{'.includes(t[i])) d++;
+        if (')]}'.includes(t[i])) { d--; if (d === 0) { close = i; break; } }
+      }
+      const inner = t.slice(open + 1, close < 0 ? undefined : close);
+      const name = (t.slice(0, open) + ' ' + (close < 0 ? '' : t.slice(close + 1))).replace(/\s+/g, ' ').trim();
+      const kids = parse(inner);
+      if (kids.length <= 1 && !kids.some(k => k.children.length)) {
+        nodes.push({ text: t.replace(/\s+/g, ' '), children: [] }); // annotation, keep in the name
+      } else {
+        nodes.push({ text: name || kids[0].text, children: name ? kids : kids.slice(1) });
+      }
+    }
+    return nodes;
+  };
+  return { nodes: parse(text), declared };
+}
+
+function ingredientsFromText(ingredientsText: string, allergenTags: string[] = []): IngredientInfo[] {
+  const { nodes, declared } = parseIngredientText(ingredientsText);
+  const leaves = flattenNodes(nodes, 1);
+  const ingredients: IngredientInfo[] = leaves.map((l, i) => ({
+    id: slug(l.node.text), text: l.node.text, rank: i, massFrac: l.frac ?? 0,
+    groups: l.groups, estimateSource: 'rank-model',
+  }));
+  addDeclared(ingredients, [
+    ...declared.flatMap(w => groupsForIngredient('', w)),
+    ...groupsForAllergenTags(allergenTags),
+  ]);
+  return ingredients;
+}
+
 /** Build a Product from a hand-typed ingredient list (OCR/manual fallback). */
 export function productFromManualEntry(barcode: string, name: string, ingredientsText: string): Product {
-  const texts = ingredientsText
-    .split(/[,;]|\band\b/i)
-    .map(s => s.replace(/\(.*?\)/g, ' ').trim())
-    .filter(Boolean);
-  const { fracs, sources } = estimateMassFractions(texts);
-  const ingredients: IngredientInfo[] = texts.map((t, i) => ({
-    id: `text:${t.toLowerCase().replace(/\s+/g, '-')}`,
-    text: t, rank: i, massFrac: fracs[i], groups: groupsForIngredient('', t),
-    estimateSource: sources[i],
-  }));
   return {
     barcode: barcode || `manual:${Date.now()}`,
     name: name || 'Manual entry',
-    ingredients, allergenTags: [], ingredientsText,
+    ingredients: ingredientsFromText(ingredientsText), allergenTags: [], ingredientsText,
     nutriments: {}, fetchedAt: Date.now(), source: 'manual',
   };
+}
+
+/** Re-derive a stored product's ingredient groups with the current mapping. */
+export function regroupProduct(p: Product): Product {
+  if (p.ingredientTree?.length) return { ...p, ingredients: ingredientsFromOffNodes(p.ingredientTree, p.allergenTags) };
+  if (p.source === 'manual' && p.ingredientsText) return { ...p, ingredients: ingredientsFromText(p.ingredientsText, p.allergenTags) };
+  // Older OFF cache entries kept only the flattened list: re-map each entry in place.
+  const ingredients = p.ingredients.filter(i => !i.id.startsWith('allergen:'))
+    .map(i => ({ ...i, groups: groupsForIngredient(i.id.startsWith('text:') ? '' : i.id, i.text) }));
+  addDeclared(ingredients, groupsForAllergenTags(p.allergenTags));
+  return { ...p, ingredients };
 }
 
 /** Grams of each trigger group in a given portion of a product. */

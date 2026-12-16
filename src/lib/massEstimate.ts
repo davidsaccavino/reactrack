@@ -17,6 +17,7 @@ interface AnchorRule {
   pattern: RegExp;
   typical: number; // typical mass fraction
   max: number;     // regulatory / practical cap
+  early?: boolean; // can never be a major component, so trust it from rank 2 on
 }
 
 const ANCHORS: AnchorRule[] = [
@@ -29,7 +30,7 @@ const ANCHORS: AnchorRule[] = [
   { pattern: /\b(xanthan|guar|gellan|carrageenan|locust bean|gum)\b/i, typical: 0.004, max: 0.01 },
   { pattern: /\b(lecithin|emulsifier|mono.?glyceride|polysorbate)\b/i, typical: 0.004, max: 0.01 },
   { pattern: /\b(citric acid|ascorbic acid|malic acid|acidity regulator)\b/i, typical: 0.003, max: 0.01 },
-  { pattern: /\b(vitamin|niacin|riboflavin|thiamin|folic|ferrous|reduced iron|zinc oxide)\b/i, typical: 0.0005, max: 0.002 },
+  { pattern: /\b(vitamin|niacin|riboflavin|thiamin|folic|ferrous|reduced iron|zinc oxide)\b/i, typical: 0.0005, max: 0.002, early: true },
   { pattern: /\b(spices?|black pepper|turmeric|oregano|basil|cumin)\b/i, typical: 0.008, max: 0.02 },
   { pattern: /\bsweetener|aspartame|sucralose|acesulfame|saccharin\b/i, typical: 0.0005, max: 0.002 },
 ];
@@ -72,7 +73,7 @@ export function estimateMassFractions(
     // an anchor match only makes sense in the back half of the list —
     // "salt" as ingredient #1 of 12 is genuinely a major component (unlikely
     // but respect the ordering rule rather than the crib)
-    if (a && i >= Math.min(2, n - 1)) {
+    if (a && i >= Math.min(a.early ? 1 : 2, n - 1)) {
       fracs[i] = a.typical;
       isAnchor[i] = true;
       anchorMass += a.typical;

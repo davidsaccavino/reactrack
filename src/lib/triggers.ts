@@ -18,60 +18,81 @@ const g = (key: string, label: string, patterns: (RegExp | string)[], allergenTa
   allergenTags,
 });
 
+// Bump when the mapping changes: stored products and meals are re-mapped on
+// the next app start (see db.ts).
+export const MAPPING_VERSION = 2;
+
+const PLANT_MILK_SOURCES = 'coconut|almond|oat|soy|soya|rice|cashew|hemp|pea|macadamia|hazelnut|flax|walnut|pistachio|quinoa|nut|plant';
+const NUT_SEED_BUTTERS = 'peanut|cocoa|cacao|shea|nut|almond|cashew|seed|sunflower|apple|soy|soya|sesame|coconut|mango|illipe|kokum|sal|pumpkin|hazelnut|pistachio|macadamia|pecan|walnut';
+const NON_WHEAT_FLOURS = 'free|rice|corn|almond|coconut|oat|potato|tapioca|chickpea|garbanzo|cassava|sorghum|buckwheat|quinoa|millet|teff|bean|soy|soya|pea|banana|arrowroot|nut|peanut|sunflower|flax|hemp|amaranth|lentil|cricket|acorn|chestnut|tigernut|lupin|carob|mesquite|plantain|yuca|cauliflower|cashew|hazelnut|pecan|walnut|pumpkin|sesame|seed|masa|maize';
+
 export const TRIGGER_GROUPS: TriggerGroup[] = [
   // --- Major allergens ---
-  g('milk', 'Milk / dairy', ['milk', 'lactose', 'casein', 'whey', 'butter', 'cream\\b', 'cheese', 'yogh?urt', 'ghee', 'dairy'], ['en:milk']),
-  g('gluten', 'Gluten (wheat/barley/rye)', ['wheat', 'gluten', 'barley', 'rye\\b', 'spelt', 'kamut', 'semolina', 'malt\\b', 'malted', 'farina', 'durum', 'triticale', 'seitan'], ['en:gluten']),
-  g('egg', 'Egg', ['\\begg', 'albumin', 'ovalbumin', 'lysozyme', 'mayonnaise'], ['en:eggs']),
-  g('soy', 'Soy', ['\\bsoy', 'soja', 'edamame', 'tofu', 'tempeh', 'lecithin.*soy', 'soy.*lecithin'], ['en:soybeans']),
+  g('milk', 'Milk / dairy', [
+    `(?<!\\b(?:${PLANT_MILK_SOURCES})\\s)milk`,
+    `(?<!(?:${NUT_SEED_BUTTERS})\\s|bread\\s(?:and|&|n')\\s)butter(?!\\s*beans?)`,
+    `(?<!\\b(?:${PLANT_MILK_SOURCES})\\s)cream\\b(?!\\s+of\\s+tartar)`,
+    `(?<!\\b(?:${PLANT_MILK_SOURCES}|vegan|plant.based|dairy.free|non.?dairy)\\s)cheese`,
+    `(?<!\\b(?:${PLANT_MILK_SOURCES})\\s)yogh?urt`,
+    'lactose', 'casein', 'whey', 'ghee', '(?<!non.?)dairy(?!.?free)',
+  ], ['en:milk']),
+  g('gluten', 'Gluten (wheat/barley/rye)', [
+    'wheat', 'gluten(?!.?free)', 'barley', 'rye\\b', 'spelt', 'kamut', 'semolina', 'malt\\b', 'malted',
+    'farina', 'durum', 'triticale', 'seitan',
+    // In US labeling plain "flour" (enriched, bleached, self-rising...) means wheat flour (21 CFR 137.105).
+    `(?<!(?:${NON_WHEAT_FLOURS})\\s)flour\\b`,
+  ], ['en:gluten']),
+  g('egg', 'Egg', ['eggs?\\b', 'albumen', 'albumin', 'ovalbumin', 'lysozyme', 'mayonnaise'], ['en:eggs']),
+  // Highly refined soybean oil is exempt from US allergen labeling; it stays in seed_oils only.
+  g('soy', 'Soy', ['soy(?!(?:a|bean)?\\s+oil)', 'soja', 'edamame', 'tofu', 'tempeh'], ['en:soybeans']),
   g('peanut', 'Peanut', ['peanut', 'groundnut', 'arachis'], ['en:peanuts']),
-  g('tree_nut', 'Tree nuts', ['almond', 'hazelnut', 'walnut', 'cashew', 'pistachio', 'pecan', 'macadamia', 'brazil nut', 'pine nut', 'chestnut', 'praline'], ['en:nuts']),
+  g('tree_nut', 'Tree nuts', ['almond', 'hazelnut', 'walnut', 'cashew', 'pistachio', 'pecan', 'macadamia', 'brazil nut', 'pine nut', '(?<!water\\s)chestnut', 'praline'], ['en:nuts']),
   g('sesame', 'Sesame', ['sesame', 'tahini'], ['en:sesame-seeds']),
   g('fish', 'Fish', ['\\bfish', 'anchov', 'salmon', 'tuna', 'cod\\b', 'sardine', 'herring', 'worcestershire'], ['en:fish']),
   g('shellfish', 'Shellfish', ['shrimp', 'prawn', 'crab', 'lobster', 'crustacean', 'mollus[ck]', 'oyster', 'mussel', 'clam', 'squid', 'scallop'], ['en:crustaceans', 'en:molluscs']),
   g('mustard', 'Mustard', ['mustard'], ['en:mustard']),
   g('celery', 'Celery', ['celery', 'celeriac'], ['en:celery']),
   g('lupin', 'Lupin', ['lupine?\\b'], ['en:lupin']),
-  g('sulfites', 'Sulfites', ['sulfite', 'sulphite', 'sulfur dioxide', 'sulphur dioxide', 'e22[0-8]\\b', 'metabisulfite', 'metabisulphite'], ['en:sulphur-dioxide-and-sulphites']),
+  g('sulfites', 'Sulfites', [/sul(?:f|ph)ites?\b/i, 'sulfur dioxide', 'sulphur dioxide', 'e22[0-8]\\b'], ['en:sulphur-dioxide-and-sulphites']),
 
   // --- FODMAP / carbohydrate malabsorption ---
   g('fructose', 'Fructose / HFCS', ['fructose', 'high.?fructose', 'agave', 'fruit juice concentrate', 'invert sugar', 'honey'], undefined),
-  g('polyols', 'Polyols (sorbitol etc.)', ['sorbitol', 'mannitol', 'xylitol', 'maltitol', 'isomalt', 'erythritol', 'lactitol', 'polyol', 'e42[01]\\b', 'e96[578]\\b', 'e953\\b'], undefined),
+  g('polyols', 'Polyols (sorbitol etc.)', ['sorbitol', 'mannitol', 'xylitol', 'maltitol', 'isomalt', 'erythritol', 'lactitol', 'polyol', 'sugar alcohol', 'e42[01]\\b', 'e96[578]\\b', 'e953\\b'], undefined),
   g('fructans', 'Fructans (inulin/chicory)', ['inulin', 'chicory', 'fructo.?oligo', '\\bfos\\b', 'oligofructose', 'jerusalem artichoke'], undefined),
-  g('gos_legumes', 'Legumes / GOS', ['\\bbean\\b', 'beans', 'lentil', 'chickpea', 'garbanzo', 'pea protein', '\\bpeas?\\b', 'hummus', 'galacto.?oligo'], undefined),
+  g('gos_legumes', 'Legumes / GOS', ['(?<!(?:cocoa|cacao|coffee|vanilla|locust|carob|soy|jelly|castor)\\s)beans?\\b', 'lentil', 'chickpea', 'garbanzo', 'pea protein', 'peas?\\b', 'hummus', 'galacto.?oligo'], undefined),
   g('garlic', 'Garlic', ['garlic'], undefined),
   g('onion', 'Onion', ['onion', 'shallot', 'leek', 'scallion', 'chive'], undefined),
-  g('lactose_extra', 'Added lactose', ['lactose'], undefined),
 
   // --- Additives ---
   g('carrageenan', 'Carrageenan', ['carrageenan', 'e407'], undefined),
   g('gums', 'Gums (xanthan/guar etc.)', ['xanthan', 'guar', 'locust bean', 'carob bean gum', 'gellan', 'tara gum', 'acacia gum', 'gum arabic', 'e41[024568]\\b'], undefined),
-  g('emulsifiers', 'Emulsifiers', ['polysorbate', 'mono.?and di.?glyceride', 'monoglyceride', 'diglyceride', 'e47[1-9]\\b', 'e433\\b', 'e435\\b', 'sodium stearoyl', 'datem', 'cmc\\b', 'carboxymethyl'], undefined),
+  g('emulsifiers', 'Emulsifiers', ['polysorbate', 'mono.?and di.?glyceride', 'monoglyceride', 'diglyceride', 'lecithin', 'e322\\b', 'e47[1-9]\\b', 'e433\\b', 'e435\\b', 'sodium stearoyl', 'datem', 'cmc\\b', 'carboxymethyl'], undefined),
   g('msg', 'MSG / glutamates', ['monosodium glutamate', '\\bmsg\\b', 'e62[0-5]\\b', 'yeast extract', 'hydrolyzed.*protein', 'autolyzed yeast'], undefined),
   g('nitrites', 'Nitrites / nitrates', ['nitrite', 'nitrate', 'e24[9-9]\\b', 'e25[01]\\b'], undefined),
   g('benzoates', 'Benzoates', ['benzoate', 'benzoic acid', 'e21[0-9]\\b'], undefined),
   g('sorbates', 'Sorbates', ['sorbate', 'sorbic acid', 'e20[0-3]\\b'], undefined),
   g('propionates', 'Propionates', ['propionate', 'propionic acid', 'e28[0-3]\\b'], undefined),
-  g('azo_dyes', 'Artificial colors', ['tartrazine', 'e10[24]\\b', 'e110\\b', 'e12[24 9]\\b', 'e129\\b', 'e133\\b', 'red 40', 'yellow [56]', 'blue [12]\\b', 'allura', 'sunset yellow', 'carmoisine', 'ponceau', 'brilliant blue', 'artificial colou?r'], undefined),
+  g('azo_dyes', 'Artificial colors', ['tartrazine', 'e10[24]\\b', 'e110\\b', 'e12[249]\\b', 'e133\\b', '(?:fd&c\\s+)?(?:red|yellow|blue|green)\\s+(?:no\\.?\\s*)?\\d+\\b', 'allura', 'sunset yellow', 'carmoisine', 'ponceau', 'brilliant blue', 'artificial colou?r'], undefined),
   g('artificial_sweeteners', 'Artificial sweeteners', ['aspartame', 'sucralose', 'acesulfame', 'saccharin', 'neotame', 'advantame', 'e95[01]\\b', 'e954\\b', 'e955\\b'], undefined),
   g('bha_bht', 'BHA / BHT / TBHQ', ['\\bbha\\b', '\\bbht\\b', 'tbhq', 'butylated hydroxy', 'e32[01]\\b', 'e319\\b'], undefined),
-  g('phosphates', 'Added phosphates', ['phosphate', 'phosphoric acid', 'e33[89]\\b', 'e34[01]\\b', 'e45[012]\\b'], undefined),
+  g('phosphates', 'Added phosphates', [/phosphates?\b/i, 'phosphoric acid', 'e33[89]\\b', 'e34[01]\\b', 'e45[012]\\b'], undefined),
 
   // --- Pharmacologically active / amines ---
   g('histamine', 'Histamine-rich / fermented', ['fermented', 'aged cheese', 'parmesan', 'blue cheese', 'sauerkraut', 'kimchi', 'miso', 'soy sauce', 'fish sauce', 'cured', 'salami', 'pepperoni', 'prosciutto', 'vinegar', 'kombucha'], undefined),
   g('caffeine', 'Caffeine', ['caffeine', 'coffee', 'guarana', 'yerba mate', 'green tea extract', 'black tea'], undefined),
   g('cocoa', 'Cocoa / chocolate', ['cocoa', 'chocolate', 'cacao'], undefined),
-  g('alcohol', 'Alcohol', ['alcohol', '\\bwine\\b', '\\bbeer\\b', '\\brum\\b', 'liqueur', 'bourbon'], undefined),
+  g('alcohol', 'Alcohol', ['(?<!sugar\\s)alcohol', 'wine\\b', 'beer\\b', 'rum\\b', 'liqueur', 'bourbon'], undefined),
 
   // --- Common whole-food sensitivities ---
-  g('corn', 'Corn / maize', ['\\bcorn\\b', 'maize', 'polenta', 'masa\\b', 'hominy'], undefined),
+  g('corn', 'Corn / maize', ['corn(?:starch|meal|flour)?\\b', 'popcorn', 'maize', 'polenta', 'masa\\b', 'hominy'], undefined),
   g('tomato', 'Tomato', ['tomato'], undefined),
-  g('citrus', 'Citrus / citric', ['citric acid', 'citrus', 'lemon', 'lime\\b', 'orange', 'grapefruit'], undefined),
-  g('capsaicin', 'Chili / hot spice', ['chili', 'chilli', 'cayenne', 'capsicum extract', 'jalapen', 'hot pepper', 'paprika extract'], undefined),
+  // Not citric acid: commercial citric acid is made by fermentation, not from citrus.
+  g('citrus', 'Citrus', ['citrus', 'lemon(?!grass)', 'lime\\b', 'orange(?!\\s+colou?r)', 'grapefruit', 'tangerine', 'mandarin', 'clementine', 'yuzu'], undefined),
+  g('capsaicin', 'Chili / hot spice', ['chil[ei]', 'chilli', 'cayenne', 'capsicum extract', 'jalape[nñ]', 'hot pepper', 'paprika extract', 'sriracha', 'habanero', 'chipotle'], undefined),
   g('coconut', 'Coconut', ['coconut'], undefined),
   g('oats', 'Oats', ['\\boat', 'avena'], ['en:oats']),
   g('yeast', 'Yeast', ['\\byeast\\b'], undefined),
-  g('seed_oils', 'Seed oils', ['soybean oil', 'canola', 'rapeseed oil', 'sunflower oil', 'safflower oil', 'corn oil', 'cottonseed oil', 'vegetable oil'], undefined),
+  g('seed_oils', 'Seed oils', ['soy(?:a|bean)? oil', 'canola', 'rapeseed oil', 'sunflower oil', 'safflower oil', 'corn oil', 'cottonseed oil', 'vegetable oil'], undefined),
 ];
 
 export const GROUP_LABEL: Record<string, string> = Object.fromEntries(
