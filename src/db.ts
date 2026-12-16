@@ -1,10 +1,17 @@
 import Dexie, { type EntityTable } from 'dexie';
-import type { Product, EatEvent, ReactionEvent } from './types';
+import type { Product, EatEvent, ReactionEvent, CheckIn } from './types';
+import { MAPPING_VERSION } from './lib/triggers';
+import { regroupProduct, exposuresForPortion } from './lib/off';
+import { requestPersistence } from './lib/storage';
+
+export interface MetaRow { key: string; value: unknown }
 
 export const db = new Dexie('reactrack') as Dexie & {
   products: EntityTable<Product, 'barcode'>;
   eats: EntityTable<EatEvent, 'id'>;
   reactions: EntityTable<ReactionEvent, 'id'>;
+  checkins: EntityTable<CheckIn, 'day'>;
+  meta: EntityTable<MetaRow, 'key'>;
 };
 
 db.version(1).stores({
@@ -12,27 +19,134 @@ db.version(1).stores({
   eats: '++id, barcode, timestamp',
   reactions: '++id, timestamp, symptom',
 });
+// v2: end-of-day check-ins, and a key/value table for app state
+// (mapping version, last export, reminder snooze). Existing rows are kept as is;
+// ensureMappingCurrent() re-derives their trigger groups.
+db.version(2).stores({
+  checkins: 'day, at',
+  meta: 'key',
+});
 
-export interface ExportBundle {
+export async function getMeta<T>(key: string): Promise<T | undefined> {
+  return (await db.meta.get(key))?.value as T | undefined;
+}
+export async function setMeta(key: string, value: unknown) {
+  await db.meta.put({ key, value });
+}
+
+/** Ask the browser to keep our data (call after the user saves something). */
+export async function noteUserWrite() {
+  await requestPersistence();
+}
+
+/**
+ * Re-derive every product's trigger groups, and every logged meal's grams per
+ * group, when the ingredient mapping has changed since they were saved.
+ * Meals keep their time and portion; only exposures change.
+ */
+export async function ensureMappingCurrent(): Promise<{ products: number; eats: number } | null> {
+  const stored = (await getMeta<number>('mappingVersion')) ?? 1;
+  if (stored >= MAPPING_VERSION) return null;
+  let nProducts = 0, nEats = 0;
+  await db.transaction('rw', db.products, db.eats, db.meta, async () => {
+    const products = await db.products.toArray();
+    const byBarcode = new Map<string, Product>();
+    for (const p of products) {
+      const q = regroupProduct(p);
+      byBarcode.set(q.barcode, q);
+      nProducts++;
+    }
+    await db.products.bulkPut([...byBarcode.values()]);
+    const eats = await db.eats.toArray();
+    const changed: EatEvent[] = [];
+    for (const e of eats) {
+      if (e.unscanned) continue;
+      const p = byBarcode.get(e.barcode);
+      if (!p) {
+        // product missing from the cache: at least drop groups that no longer exist
+        const ex = { ...e.exposures };
+        delete ex.lactose_extra;
+        changed.push({ ...e, exposures: ex });
+      } else {
+        changed.push({ ...e, exposures: exposuresForPortion(p, e.portionGrams) });
+      }
+      nEats++;
+    }
+    await db.eats.bulkPut(changed);
+    await db.meta.put({ key: 'mappingVersion', value: MAPPING_VERSION });
+  });
+  return { products: nProducts, eats: nEats };
+}
+
+// ---------- export / import ----------
+
+export interface ExportBundleV1 {
   version: 1;
   exportedAt: number;
   products: Product[];
   eats: EatEvent[];
   reactions: ReactionEvent[];
 }
-
-export async function exportAll(): Promise<ExportBundle> {
-  const [products, eats, reactions] = await Promise.all([
-    db.products.toArray(), db.eats.toArray(), db.reactions.toArray(),
-  ]);
-  return { version: 1, exportedAt: Date.now(), products, eats, reactions };
+export interface ExportBundle {
+  version: 2;
+  exportedAt: number;
+  mappingVersion: number;
+  products: Product[];
+  eats: EatEvent[];
+  reactions: ReactionEvent[];
+  checkins: CheckIn[];
 }
 
-export async function importAll(bundle: ExportBundle, mode: 'merge' | 'replace') {
-  if (bundle.version !== 1) throw new Error('Unknown export version');
-  await db.transaction('rw', db.products, db.eats, db.reactions, async () => {
+export async function exportAll(): Promise<ExportBundle> {
+  const [products, eats, reactions, checkins] = await Promise.all([
+    db.products.toArray(), db.eats.toArray(), db.reactions.toArray(), db.checkins.toArray(),
+  ]);
+  return { version: 2, exportedAt: Date.now(), mappingVersion: MAPPING_VERSION, products, eats, reactions, checkins };
+}
+
+export async function markExported() {
+  await setMeta('lastExportAt', Date.now());
+}
+
+const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null;
+const isNum = (x: unknown) => typeof x === 'number' && Number.isFinite(x);
+
+/** Check an export file's shape and bring older versions up to the current one. */
+export function parseBundle(raw: unknown): ExportBundle {
+  if (!isObj(raw)) throw new Error('Not a ReacTrack export file');
+  const v = raw.version;
+  if (v !== 1 && v !== 2) throw new Error(`Unknown export version: ${String(v)}`);
+  for (const k of ['products', 'eats', 'reactions'] as const) {
+    if (!Array.isArray(raw[k])) throw new Error(`Export file is missing "${k}"`);
+  }
+  const eats = raw.eats as unknown[];
+  const reactions = raw.reactions as unknown[];
+  const products = raw.products as unknown[];
+  if (!eats.every(e => isObj(e) && isNum(e.timestamp) && isNum(e.portionGrams) && isObj(e.exposures)))
+    throw new Error('Export file has a malformed meal entry');
+  if (!reactions.every(r => isObj(r) && isNum(r.timestamp) && typeof r.symptom === 'string' && isNum(r.severity)))
+    throw new Error('Export file has a malformed symptom entry');
+  if (!products.every(p => isObj(p) && typeof p.barcode === 'string' && Array.isArray(p.ingredients)))
+    throw new Error('Export file has a malformed product entry');
+  const checkins = v === 2 && Array.isArray(raw.checkins) ? raw.checkins as unknown[] : [];
+  if (!checkins.every(c => isObj(c) && typeof c.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(c.day) && (c.status === 'none' || c.status === 'some')))
+    throw new Error('Export file has a malformed check-in entry');
+  return {
+    version: 2,
+    exportedAt: isNum(raw.exportedAt) ? raw.exportedAt as number : Date.now(),
+    mappingVersion: v === 2 && isNum(raw.mappingVersion) ? raw.mappingVersion as number : 1,
+    products: products as Product[],
+    eats: eats as EatEvent[],
+    reactions: reactions as ReactionEvent[],
+    checkins: checkins as CheckIn[],
+  };
+}
+
+export async function importAll(raw: unknown, mode: 'merge' | 'replace') {
+  const bundle = parseBundle(raw);
+  await db.transaction('rw', [db.products, db.eats, db.reactions, db.checkins, db.meta], async () => {
     if (mode === 'replace') {
-      await Promise.all([db.products.clear(), db.eats.clear(), db.reactions.clear()]);
+      await Promise.all([db.products.clear(), db.eats.clear(), db.reactions.clear(), db.checkins.clear()]);
     }
     await db.products.bulkPut(bundle.products);
     // strip ids on merge so autoincrement assigns fresh ones (avoids collisions)
@@ -40,5 +154,10 @@ export async function importAll(bundle: ExportBundle, mode: 'merge' | 'replace')
     const reactions = mode === 'merge' ? bundle.reactions.map(({ id: _id, ...r }) => r as ReactionEvent) : bundle.reactions;
     await db.eats.bulkPut(eats);
     await db.reactions.bulkPut(reactions);
+    await db.checkins.bulkPut(bundle.checkins);
+    // An older file's groups come from an older mapping: re-derive them.
+    if (bundle.mappingVersion < MAPPING_VERSION) await db.meta.put({ key: 'mappingVersion', value: bundle.mappingVersion });
   });
+  await ensureMappingCurrent();
+  await noteUserWrite();
 }

@@ -20,7 +20,7 @@ export default function HistoryPage() {
             <div className="timeline-icon">🍽️</div>
             <div className="timeline-body">
               <div>{it.e.productName}</div>
-              <div className="muted small">{fmtTime(it.t)} · {Math.round(it.e.portionGrams)} g</div>
+              <div className="muted small">{fmtTime(it.t)} · {it.e.unscanned ? 'not scanned' : `${Math.round(it.e.portionGrams)} g`}</div>
             </div>
             <button className="timeline-del" onClick={() => db.eats.delete(it.e.id!)}>✕</button>
           </div>

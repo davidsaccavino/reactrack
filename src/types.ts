@@ -28,6 +28,7 @@ export interface Product {
   imageUrl?: string;
   servingGrams?: number; // parsed serving size, if known
   ingredients: IngredientInfo[];
+  ingredientTree?: import('./lib/off').IngNode[]; // OFF's nested list, kept so mapping fixes can re-run
   allergenTags: string[];  // OFF "en:milk" style tags
   nutriments: Nutriments;
   ingredientsText?: string; // raw text as printed
@@ -42,6 +43,19 @@ export interface EatEvent {
   timestamp: number;       // when eaten (ms epoch)
   portionGrams: number;    // estimated grams consumed
   exposures: Record<string, number>; // trigger group -> grams
+  // A meal the user ate but didn't scan (home cooking, restaurant). Its
+  // ingredients are unknown, so it never counts as exposed OR unexposed for
+  // any group, but it still takes its share of a reaction's credit, so
+  // scanned meals aren't blamed for it.
+  unscanned?: boolean;
+}
+
+/** End-of-day check-in: "any symptoms today?". A checked-in day is a day on
+ * which the absence of a logged reaction means "no reaction". */
+export interface CheckIn {
+  day: string;               // local calendar day, YYYY-MM-DD (primary key)
+  status: 'none' | 'some';   // 'some' = had symptoms (logged separately)
+  at: number;                // when the check-in was recorded
 }
 
 export type SymptomKey =
@@ -87,42 +101,68 @@ export const SYMPTOMS: SymptomDef[] = [
 export const symptomDef = (k: SymptomKey): SymptomDef =>
   SYMPTOMS.find(s => s.key === k) ?? SYMPTOMS[SYMPTOMS.length - 1];
 
+// Symptom classes. Each class gets its own analysis: a food that causes
+// bloating shouldn't get credit for headaches, and vice versa.
+export type SymptomClass = 'gi' | 'skin' | 'neuro' | 'other';
+export const SYMPTOM_CLASSES: SymptomClass[] = ['gi', 'skin', 'neuro', 'other'];
+export const CLASS_OF: Record<SymptomKey, SymptomClass> = {
+  bloating: 'gi', gas: 'gi', stomach_pain: 'gi', nausea: 'gi', reflux: 'gi',
+  diarrhea: 'gi', constipation: 'gi',
+  hives: 'skin', rash: 'skin', itching: 'skin', swelling: 'skin',
+  headache: 'neuro', fatigue: 'neuro',
+  other: 'other',
+};
+export const CLASS_LABEL: Record<SymptomClass, string> = {
+  gi: 'gut symptoms', skin: 'skin symptoms', neuro: 'headache or fatigue', other: 'other symptoms',
+};
+
 // ---------- Inference output types ----------
 
-export interface GroupStats {
+/** Per-group exposure summary (descriptive only; no verdict). */
+export interface GroupSummary {
   group: string;
   label: string;
-  nExposed: number;      // eat events containing this group
-  nExposedReacted: number;
-  nUnexposed: number;
-  nUnexposedReacted: number;
-  pExposed: number;      // Jeffreys posterior mean
-  ciLow: number;         // 95% Jeffreys interval on p(reaction | exposed)
-  ciHigh: number;
-  baseline: number;      // p(reaction | not exposed), Jeffreys mean
-  relativeRisk: number;
-  lrWeight: number;      // logistic regression weight (dose-scaled feature)
-  suspicion: 'high' | 'possible' | 'unclear' | 'unlikely';
+  nExposed: number;         // analysed meals containing this group
+  nExposedFollowed: number; // ...of which a reaction (any class) followed within its window
+}
+
+/** A suspected trigger that passed the family-wise chance check. */
+export interface Suspect {
+  symptomClass: SymptomClass;
+  groups: string[];          // >1 when the groups are aliased (almost never eaten apart)
+  labels: string[];
+  pValue: number;            // family-wise adjusted permutation p-value
+  nExposed: number;          // meals containing the suspect (in the round it was found)
+  nExposedFollowed: number;  // ...followed by a reaction of this class
+  rateOther: number;         // share of other analysed meals followed by one
+  refDoseGrams: Record<string, number>; // low end of the doses that were followed by a reaction
+  minGrams: Record<string, number>;     // set when the suspect is "this group in larger amounts" (>= grams)
 }
 
 export interface ModelState {
   trainedAt: number;
-  nEvents: number;
-  nReactedEvents: number;
-  ready: boolean;        // enough data to score products
-  weights: Record<string, number>; // group -> LR weight
-  bias: number;
-  featScale: Record<string, number>; // per-feature standardization
-  groupStats: GroupStats[];
-  baselineRate: number;
+  ready: boolean;            // enough data to run the chance check at all
+  readiness: {
+    days: number; daysNeeded: number;
+    analysedMeals: number; mealsNeeded: number;
+    reactions: number; reactionsNeeded: number;
+  };
+  nEats: number;             // all logged meals
+  nAnalysed: number;         // scanned meals on observed days (the analysis set)
+  nReactions: number;
+  nCheckinDays: number;
+  legacyDays: number;        // days before the first check-in, assumed fully logged
+  nPermutations: number;
+  suspects: Suspect[];
+  groups: GroupSummary[];
 }
 
 export interface RiskAssessment {
   status: 'insufficient-data' | 'ok';
-  probability?: number;      // p(reaction | eating one serving)
-  relative?: number;         // probability / baseline
   verdict?: 'low' | 'caution' | 'high';
-  contributors: { group: string; label: string; grams: number; contribution: number; stats?: GroupStats }[];
-  eventsLogged: number;
-  reactionsLogged: number;
+  headline?: string;
+  detail?: string;
+  // groups in this product that belong to a suspect, with the grams in this portion
+  matches: { group: string; label: string; grams: number; refGrams?: number; suspect: Suspect }[];
+  readiness: ModelState['readiness'];
 }

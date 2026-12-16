@@ -1,10 +1,22 @@
-import { useRef, useState } from 'react';
-import { db, exportAll, importAll, type ExportBundle } from '../db';
+import { useEffect, useRef, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { db, exportAll, importAll, markExported, parseBundle } from '../db';
+import { persistState, requestPersistence, type PersistState } from '../lib/storage';
+import { fmtTime } from '../hooks';
+
+const PERSIST_TEXT: Record<PersistState, string> = {
+  persisted: 'Your browser has agreed to keep this data unless you clear it yourself.',
+  'not-persisted': 'Your browser may delete this data when space runs low or, on iPhone, after a week without opening the app. Installing the app to your home screen usually stops that. Keep an export as a backup.',
+  unsupported: 'This browser cannot promise to keep the data. Keep an export as a backup.',
+};
 
 export default function SettingsPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [mode, setMode] = useState<'merge' | 'replace'>('merge');
+  const [persist, setPersist] = useState<PersistState | null>(null);
+  const lastExport = useLiveQuery(() => db.meta.get('lastExportAt'), [])?.value as number | undefined;
+  useEffect(() => { persistState().then(setPersist); }, []);
 
   const doExport = async () => {
     const bundle = await exportAll();
@@ -15,14 +27,16 @@ export default function SettingsPage() {
     a.download = `reactrack-export-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    setMsg(`Exported ${bundle.eats.length} meals, ${bundle.reactions.length} reactions, ${bundle.products.length} products.`);
+    await markExported();
+    setMsg(`Exported ${bundle.eats.length} meals, ${bundle.reactions.length} symptoms, ${bundle.checkins.length} check-ins, ${bundle.products.length} products.`);
   };
 
   const doImport = async (f: File) => {
     try {
-      const bundle = JSON.parse(await f.text()) as ExportBundle;
-      await importAll(bundle, mode);
-      setMsg(`Imported (${mode}): ${bundle.eats.length} meals, ${bundle.reactions.length} reactions.`);
+      const raw: unknown = JSON.parse(await f.text());
+      const bundle = parseBundle(raw);
+      await importAll(raw, mode);
+      setMsg(`Imported (${mode}): ${bundle.eats.length} meals, ${bundle.reactions.length} symptoms, ${bundle.checkins.length} check-ins.`);
     } catch (e) {
       setMsg(`Import failed: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -30,7 +44,7 @@ export default function SettingsPage() {
 
   const wipe = async () => {
     if (!confirm('Delete ALL local data? Export first if you want a backup.')) return;
-    await Promise.all([db.products.clear(), db.eats.clear(), db.reactions.clear()]);
+    await Promise.all([db.products.clear(), db.eats.clear(), db.reactions.clear(), db.checkins.clear()]);
     setMsg('All data deleted.');
   };
 
@@ -45,6 +59,14 @@ export default function SettingsPage() {
           Everything lives on this device (IndexedDB). Export regularly — clearing
           browser data clears your logs.
         </p>
+        <p className="muted small">
+          {persist ? PERSIST_TEXT[persist] : '…'}{' '}
+          {lastExport ? `Last export: ${fmtTime(lastExport)}.` : 'Not exported yet.'}
+        </p>
+        {persist === 'not-persisted' && (
+          <button className="secondary" style={{ marginBottom: 10 }}
+            onClick={async () => setPersist(await requestPersistence())}>Ask the browser to keep my data</button>
+        )}
         <button className="primary" onClick={doExport}>Export JSON</button>
         <div style={{ height: 10 }} />
         <div className="row" style={{ marginBottom: 10 }}>

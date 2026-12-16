@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { db } from '../db';
+import { db, noteUserWrite } from '../db';
 import { lookupProduct, productFromManualEntry, exposuresForPortion } from '../lib/off';
 import { startScanner, type StopFn } from '../lib/scanner';
 import { scoreProduct } from '../lib/inference';
-import { fmtGrams } from '../hooks';
+import { fmtGrams, toLocalInput, fromLocalInput } from '../hooks';
 import type { Product, ModelState, RiskAssessment } from '../types';
 
 type Phase =
@@ -108,16 +108,19 @@ function ProductResult({ product, model, justLogged, onLogged, onRescan }: {
 }) {
   const serving = product.servingGrams ?? 100;
   const [portion, setPortion] = useState(serving);
+  const [when, setWhen] = useState(() => toLocalInput(Date.now()));
   const risk: RiskAssessment | null = model ? scoreProduct(model, product, portion) : null;
 
   const logEat = async () => {
+    const t = fromLocalInput(when);
     await db.eats.add({
       barcode: product.barcode,
       productName: product.name,
-      timestamp: Date.now(),
+      timestamp: Number.isFinite(t) ? Math.min(t, Date.now()) : Date.now(),
       portionGrams: portion,
       exposures: exposuresForPortion(product, portion),
     });
+    await noteUserWrite();
     onLogged();
   };
 
@@ -149,6 +152,12 @@ function ProductResult({ product, model, justLogged, onLogged, onRescan }: {
             </button>
           ))}
         </div>
+        {!justLogged && (
+          <label className="field">When did you eat it?
+            <input type="datetime-local" value={when} max={toLocalInput(Date.now())}
+              onChange={e => setWhen(e.target.value)} />
+          </label>
+        )}
         {justLogged
           ? <div className="notice">Logged. If symptoms show up later, add them in the Log tab — the model links them back by onset time.</div>
           : <button className="primary" onClick={logEat}>I ate this</button>}
@@ -160,41 +169,44 @@ function ProductResult({ product, model, justLogged, onLogged, onRescan }: {
   );
 }
 
+function Readiness({ r }: { r: RiskAssessment['readiness'] }) {
+  const parts = [
+    Math.min(r.days / r.daysNeeded, 1),
+    Math.min(r.analysedMeals / r.mealsNeeded, 1),
+    Math.min(r.reactions / r.reactionsNeeded, 1),
+  ];
+  const pct = Math.round(100 * Math.min(...parts));
+  return (
+    <>
+      <div className="muted small">
+        Before it can name a trigger it needs {r.daysNeeded} days of logs ({r.days} so far),{' '}
+        {r.mealsNeeded} scanned meals ({r.analysedMeals}) and {r.reactionsNeeded} logged symptoms ({r.reactions}).
+        Until then it can't tell a real pattern from chance.
+      </div>
+      <div className="progressbar"><div style={{ width: `${pct}%` }} /></div>
+    </>
+  );
+}
+
 function RiskCard({ risk }: { risk: RiskAssessment }) {
   if (risk.status === 'insufficient-data') {
-    const need = Math.max(10 - risk.eventsLogged, 0);
-    const needR = Math.max(3 - risk.reactionsLogged, 0);
-    const pct = Math.min(100, Math.round(
-      100 * Math.min(risk.eventsLogged / 10, 1) * 0.7 + 100 * Math.min(risk.reactionsLogged / 3, 1) * 0.3));
     return (
       <div className="card">
-        <div style={{ fontWeight: 700 }}>Model still learning</div>
-        <div className="muted small">
-          {risk.eventsLogged} eating events, {risk.reactionsLogged} with reactions logged.
-          Needs ≥10 events incl. ≥3 with reactions and ≥3 without
-          {need > 0 || needR > 0 ? ' — keep logging.' : '.'}
-        </div>
-        <div className="progressbar"><div style={{ width: `${pct}%` }} /></div>
+        <div style={{ fontWeight: 700 }}>Not enough data yet</div>
+        <Readiness r={risk.readiness} />
       </div>
     );
   }
-  const label = risk.verdict === 'high' ? 'High risk for you'
-    : risk.verdict === 'caution' ? 'Caution' : 'Low risk for you';
-  const suspects = risk.contributors.filter(c =>
-    c.stats?.suspicion === 'high' || c.stats?.suspicion === 'possible' || c.contribution > 0.15);
   return (
     <div className={`card verdict-card ${risk.verdict}`}>
-      <div className="verdict-title">{label}</div>
-      <div className="muted small">
-        Est. reaction probability {(risk.probability! * 100).toFixed(0)}% vs your baseline{' '}
-        {((risk.probability! / risk.relative!) * 100).toFixed(0)}% ({risk.relative!.toFixed(1)}×)
-      </div>
-      {suspects.length > 0 && (
+      <div className="verdict-title">{risk.headline}</div>
+      {risk.detail && <div className="muted small">{risk.detail}</div>}
+      {risk.matches.length > 0 && (
         <div style={{ marginTop: 8 }}>
-          {suspects.slice(0, 5).map(c => (
-            <span key={c.group} className={`badge ${c.stats?.suspicion === 'high' ? 'high' : 'caution'}`}
+          {risk.matches.map(m => (
+            <span key={m.group} className={`badge ${risk.verdict === 'high' ? 'high' : 'caution'}`}
               style={{ marginRight: 6 }}>
-              {c.label} · {fmtGrams(c.grams)}
+              {m.label} · {fmtGrams(m.grams)}
             </span>
           ))}
         </div>
@@ -269,7 +281,7 @@ function ManualEntry({ barcode, netError, onCancel, onSaved }: {
         <label className="field">Product name
           <input value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Store-brand granola" />
         </label>
-        <label className="field">Ingredients, comma-separated, label order
+        <label className="field">Ingredients, copied from the label in order
           <textarea rows={5} value={text} onChange={e => setText(e.target.value)}
             placeholder="whole grain oats, sugar, canola oil, honey, salt, natural flavor" />
         </label>
@@ -278,6 +290,7 @@ function ManualEntry({ barcode, netError, onCancel, onSaved }: {
           <button className="primary" disabled={!text.trim()} onClick={async () => {
             const p = productFromManualEntry(barcode, name.trim(), text.trim());
             await db.products.put(p);
+            await noteUserWrite();
             onSaved(p);
           }}>Save product</button>
         </div>
