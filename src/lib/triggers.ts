@@ -20,7 +20,7 @@ const g = (key: string, label: string, patterns: (RegExp | string)[], allergenTa
 
 // Bump when the mapping changes: stored products and meals are re-mapped on
 // the next app start (see db.ts).
-export const MAPPING_VERSION = 2;
+export const MAPPING_VERSION = 3;
 
 const PLANT_MILK_SOURCES = 'coconut|almond|oat|soy|soya|rice|cashew|hemp|pea|macadamia|hazelnut|flax|walnut|pistachio|quinoa|nut|plant';
 const NUT_SEED_BUTTERS = 'peanut|cocoa|cacao|shea|nut|almond|cashew|seed|sunflower|apple|soy|soya|sesame|coconut|mango|illipe|kokum|sal|pumpkin|hazelnut|pistachio|macadamia|pecan|walnut';
@@ -46,7 +46,7 @@ export const TRIGGER_GROUPS: TriggerGroup[] = [
   // Highly refined soybean oil is exempt from US allergen labeling; it stays in seed_oils only.
   g('soy', 'Soy', ['soy(?!(?:a|bean)?\\s+oil)', 'soja', 'edamame', 'tofu', 'tempeh'], ['en:soybeans']),
   g('peanut', 'Peanut', ['peanut', 'groundnut', 'arachis'], ['en:peanuts']),
-  g('tree_nut', 'Tree nuts', ['almond', 'hazelnut', 'walnut', 'cashew', 'pistachio', 'pecan', 'macadamia', 'brazil nut', 'pine nut', '(?<!water\\s)chestnut', 'praline'], ['en:nuts']),
+  g('tree_nut', 'Tree nuts', ['tree.?nuts?', 'almond', 'hazelnut', 'walnut', 'cashew', 'pistachio', 'pecan', 'macadamia', 'brazil nut', 'pine nut', '(?<!water\\s)chestnut', 'praline'], ['en:nuts']),
   g('sesame', 'Sesame', ['sesame', 'tahini'], ['en:sesame-seeds']),
   g('fish', 'Fish', ['\\bfish', 'anchov', 'salmon', 'tuna', 'cod\\b', 'sardine', 'herring', 'worcestershire'], ['en:fish']),
   g('shellfish', 'Shellfish', ['shrimp', 'prawn', 'crab', 'lobster', 'crustacean', 'mollus[ck]', 'oyster', 'mussel', 'clam', 'squid', 'scallop'], ['en:crustaceans', 'en:molluscs']),

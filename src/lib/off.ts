@@ -132,6 +132,7 @@ export async function lookupProduct(barcode: string): Promise<Product | null> {
 
   const tree = offToNodes(Array.isArray(p.ingredients) ? p.ingredients : []);
   const allergenTags: string[] = Array.isArray(p.allergens_tags) ? p.allergens_tags : [];
+  const traceTags: string[] = Array.isArray(p.traces_tags) ? p.traces_tags.filter((t: unknown) => typeof t === 'string') : [];
   const ingredients = tree.length
     ? ingredientsFromOffNodes(tree, allergenTags)
     : p.ingredients_text
@@ -152,6 +153,7 @@ export async function lookupProduct(barcode: string): Promise<Product | null> {
     ingredients,
     ingredientTree: tree.length ? tree : undefined,
     allergenTags,
+    traceTags,
     ingredientsText: p.ingredients_text || undefined,
     nutriments: {
       energyKcal100g: n['energy-kcal_100g'],
@@ -183,12 +185,22 @@ const SMALL_AMOUNT_PHRASE = new RegExp(
  * annotation and stays in the name: "whey (milk)", "lecithin (soy)".
  * Returns the allergen words from a trailing "Contains: ..." statement.
  */
-export function parseIngredientText(raw: string): { nodes: IngNode[]; declared: string[] } {
+/** Start of a "may contain" / shared-facility statement on a label. */
+export const TRACE_STATEMENT = /\b(?:may\s+contain|manufactured\s+(?:in|on)|processed\s+(?:in|on)|made\s+(?:in|on)\s+(?:a\s+)?(?:facility|shared|equipment))/i;
+
+export function parseIngredientText(raw: string): { nodes: IngNode[]; declared: string[]; mayContain?: string } {
   let text = raw.replace(/\s+/g, ' ').trim().replace(/^ingredients?\s*:\s*/i, '');
   const declared: string[] = [];
-  // "may contain..." / facility statements: traces aren't used yet, drop them
-  const mayIdx = text.search(/\b(?:may\s+contain|manufactured\s+(?:in|on)|processed\s+in|made\s+in\s+a\s+facility)/i);
-  if (mayIdx >= 0) text = text.slice(0, mayIdx);
+  // "may contain..." / facility statements: kept apart as trace warnings
+  let mayContain: string | undefined;
+  const mayIdx = text.search(TRACE_STATEMENT);
+  if (mayIdx >= 0) {
+    mayContain = text.slice(mayIdx);
+    text = text.slice(0, mayIdx);
+    // a "Contains: ..." statement after the trace warning still belongs to the product
+    const after = /[.;]\s*(contains\s*:.*)$/i.exec(mayContain);
+    if (after) { text = `${text.replace(/[\s.;,]*$/, '')}. ${after[1]}`; mayContain = mayContain.slice(0, after.index); }
+  }
   // allergen statement: "Contains: milk, soy." or a final "CONTAINS MILK AND SOY"
   const cm = /(?:^|[.;]\s*|\s)contains\s*:?\s+(?!(?:\d|less\b|one\b|two\b|no\b|added\b))([^()]*)$/i.exec(text);
   if (cm && (/contains\s*:/i.test(cm[0]) || /^[.;]/.test(cm[0].trim()) || cm.index === 0)) {
@@ -232,7 +244,26 @@ export function parseIngredientText(raw: string): { nodes: IngNode[]; declared: 
     }
     return nodes;
   };
-  return { nodes: parse(text), declared };
+  return { nodes: parse(text), declared, ...(mayContain ? { mayContain } : {}) };
+}
+
+/**
+ * Groups a product "may contain" (traces / shared facility): from Open Food
+ * Facts' trace tags and from a "may contain..." statement in the label text.
+ * Groups the product actually contains are left out.
+ */
+export function traceGroups(p: Product): string[] {
+  const tags = p.traceTags ?? [];
+  const out = new Set([
+    ...groupsForAllergenTags(tags),
+    ...tags.flatMap(t => groupsForIngredient(t, '')),
+  ]);
+  if (p.ingredientsText) {
+    const may = parseIngredientText(p.ingredientsText).mayContain;
+    if (may) for (const g of groupsForIngredient('', may)) out.add(g);
+  }
+  const contained = new Set(p.ingredients.flatMap(i => i.groups));
+  return [...out].filter(g => !contained.has(g));
 }
 
 function ingredientsFromText(ingredientsText: string, allergenTags: string[] = []): IngredientInfo[] {

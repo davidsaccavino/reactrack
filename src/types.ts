@@ -30,6 +30,7 @@ export interface Product {
   ingredients: IngredientInfo[];
   ingredientTree?: import('./lib/off').IngNode[]; // OFF's nested list, kept so mapping fixes can re-run
   allergenTags: string[];  // OFF "en:milk" style tags
+  traceTags?: string[];    // OFF "may contain" tags (undefined on products cached before they were kept)
   nutriments: Nutriments;
   ingredientsText?: string; // raw text as printed
   fetchedAt: number;
@@ -135,6 +136,8 @@ export interface Suspect {
   nExposed: number;          // meals containing the suspect (in the round it was found)
   nExposedFollowed: number;  // ...followed by a reaction of this class
   rateOther: number;         // share of other analysed meals followed by one
+  nOther: number;            // other analysed meals (in the same round)
+  nOtherFollowed: number;    // ...followed by a reaction of this class
   refDoseGrams: Record<string, number>; // low end of the doses that were followed by a reaction
   minGrams: Record<string, number>;     // set when the suspect is "this group in larger amounts" (>= grams)
 }
@@ -155,6 +158,31 @@ export interface ModelState {
   nPermutations: number;
   suspects: Suspect[];
   groups: GroupSummary[];
+  checks: GroupCheck[];      // the user's own suspected sensitivities, checked against their logs
+}
+
+/** Counts for one symptom class in a pre-named group's check. */
+export interface ClassCounts {
+  symptomClass: SymptomClass;
+  nExposed: number; nExposedFollowed: number;
+  nOther: number; nOtherFollowed: number;
+  leftOut?: string[];  // labels of already-found suspects whose meals were left out of this comparison
+}
+
+/**
+ * A sensitivity the user named before the analysis ("I think dairy bothers
+ * me"), checked against their logs on its own. Because it was named in
+ * advance it doesn't have to beat every other ingredient group, only chance
+ * (adjusted across the user's own list).
+ */
+export interface GroupCheck {
+  group: string;
+  label: string;
+  nExposed: number;          // analysed meals containing it (before leaving out other suspects' meals)
+  verdict: 'not-ready' | 'too-few' | 'supported' | 'unlikely' | 'unclear';
+  pValue?: number;           // permutation p (max over symptom classes), step-down adjusted across the user's list
+  best?: ClassCounts;        // the symptom class where the link looks strongest
+  classes: ClassCounts[];    // every class with enough logged symptoms to test
 }
 
 export interface RiskAssessment {

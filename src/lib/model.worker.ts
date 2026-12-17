@@ -4,12 +4,12 @@
 import { trainModel } from './inference';
 import type { EatEvent, ReactionEvent, CheckIn } from '../types';
 
-interface Req { id: number; eats: EatEvent[]; reactions: ReactionEvent[]; checkins: CheckIn[] }
+interface Req { id: number; eats: EatEvent[]; reactions: ReactionEvent[]; checkins: CheckIn[]; checkGroups?: string[] }
 
 self.onmessage = (ev: MessageEvent<Req>) => {
-  const { id, eats, reactions, checkins } = ev.data;
+  const { id, eats, reactions, checkins, checkGroups } = ev.data;
   try {
-    (self as unknown as Worker).postMessage({ id, model: trainModel(eats, reactions, checkins) });
+    (self as unknown as Worker).postMessage({ id, model: trainModel(eats, reactions, checkins, checkGroups ?? []) });
   } catch (e) {
     (self as unknown as Worker).postMessage({ id, error: String(e) });
   }

@@ -4,6 +4,7 @@ import { SYMPTOMS, type SymptomKey } from '../types';
 import { useEats, useReactions, useCheckins, fmtTime, toLocalInput, fromLocalInput } from '../hooks';
 import { exposuresForPortion } from '../lib/off';
 import { dayKey } from '../lib/inference';
+import Icon, { PageHead } from '../components/Icon';
 
 const DAY = 86400_000;
 const clampNow = (t: number) => (Number.isFinite(t) ? Math.min(t, Date.now()) : Date.now());
@@ -65,17 +66,18 @@ export default function LogPage() {
 
   return (
     <div>
+      <PageHead title="Log" sub="Record symptoms when they happen, and meals you didn't scan." />
       <CheckInCard onLogSymptoms={() => formRef.current?.scrollIntoView({ behavior: 'smooth' })} />
       <div ref={formRef} />
-      <h1>Log a reaction</h1>
-      {saved && <div className="notice">Reaction saved — it's linked to whatever you ate in its onset window.</div>}
+      <h2>What did you feel?</h2>
+      {saved && <div className="notice">Saved. ReacTrack links it to what you ate in the hours before.</div>}
       <div className="symptom-grid">
         {SYMPTOMS.map(s => (
           <button key={s.key} className={symptom === s.key ? 'sel' : ''}
             onClick={() => setSymptom(s.key)}>{s.label}</button>
         ))}
       </div>
-      <div className="sev-row">
+      <div className="seg">
         {([1, 2, 3] as const).map(sv => (
           <button key={sv} className={severity === sv ? 'sel' : ''} onClick={() => setSeverity(sv)}>
             {sv === 1 ? 'Mild' : sv === 2 ? 'Moderate' : 'Severe'}
@@ -85,40 +87,42 @@ export default function LogPage() {
       <label className="field">When did it start?
         <input type="datetime-local" value={when} onChange={e => setWhen(e.target.value)} />
       </label>
-      {win && <div className="muted small" style={{ marginBottom: 10 }}>
-        Linked to food eaten {win[0]}–{win[1]} h before it started, mostly to the typical onset time.
+      {win && <div className="muted small" style={{ marginBottom: 12, marginTop: -6 }}>
+        Linked to food eaten {win[0] < 1 ? `${Math.round(win[0] * 60)} min` : `${win[0]} h`} to {win[1]} h before it started.
       </div>}
       <label className="field">Notes (optional)
         <input value={notes} onChange={e => setNotes(e.target.value)} placeholder="anything unusual" />
       </label>
-      <button className="primary" disabled={!symptom} onClick={save}>Save reaction</button>
+      <button className="primary" disabled={!symptom} onClick={save}>Save symptom</button>
 
-      <h2>Log a meal</h2>
+      <h2>Log a meal you didn't scan</h2>
       {mealSaved && <div className="notice">{mealSaved}</div>}
       <div className="card">
         <label className="field">When did you eat?
           <input type="datetime-local" value={mealWhen} max={toLocalInput(Date.now())}
             onChange={e => setMealWhen(e.target.value)} />
         </label>
-        <label className="field">Ate something you didn't scan? (optional note)
+        <label className="field">What was it? (optional)
           <input value={mealNote} onChange={e => setMealNote(e.target.value)} placeholder="e.g. takeout pad thai" />
         </label>
-        <button className="secondary" onClick={logUnscanned}>Log a meal I didn't scan</button>
-        <div className="muted small" style={{ marginTop: 6 }}>
-          Its ingredients are unknown, so it isn't counted for or against any ingredient, but it keeps
-          a symptom after it from being blamed only on your scanned food.
+        <button className="tonal" onClick={logUnscanned}>Log this meal</button>
+        <div className="muted small" style={{ marginTop: 8 }}>
+          Its ingredients are unknown, so it doesn't count for or against any food. It keeps a symptom
+          after it from being blamed only on the food you scanned.
         </div>
       </div>
-      <div className="muted small" style={{ margin: '4px 0' }}>Or eat one of these again, at the time above:</div>
+      <h2>Ate one of these again?</h2>
+      <p className="section-note">Tap to log it at the time above.</p>
       <div className="card tight">
         {(eats ?? []).slice(0, 8).map(e => (
           <div className="timeline-item" key={e.id}>
-            <div className="timeline-icon">🍽️</div>
+            <div className="timeline-icon"><Icon name="meal" size={20} /></div>
             <div className="timeline-body">
               <div>{e.productName}</div>
               <div className="muted small">{fmtTime(e.timestamp)} · {Math.round(e.portionGrams)} g</div>
             </div>
-            <button className="timeline-del" title="Ate this again at the time above" onClick={() => relog(e.id!)}>↻</button>
+            <button className="timeline-del" aria-label="Ate this again at the time above" title="Ate this again at the time above"
+              onClick={() => relog(e.id!)}><Icon name="repeat" size={20} /></button>
           </div>
         ))}
         {(eats ?? []).length === 0 && <div className="muted small">No meals logged yet — scan something first.</div>}
@@ -148,17 +152,17 @@ function CheckInCard({ onLogSymptoms }: { onLogSymptoms: () => void }) {
     await noteUserWrite();
   };
   return (
-    <div className="card">
-      <div style={{ fontWeight: 700 }}>Did you log all of {label}'s symptoms?</div>
-      <div className="muted small" style={{ marginBottom: 8 }}>
+    <div className="card" style={{ background: 'var(--primary-container)', color: 'var(--on-primary-container)', borderColor: 'transparent' }}>
+      <h3>Daily check-in: did you log all of {label}'s symptoms?</h3>
+      <div className="small" style={{ marginBottom: 12 }}>
         {nOnDay === 0 ? `You haven't logged any for ${label}.` : `You've logged ${nOnDay} for ${label}.`}{' '}
-        Days you confirm count in the analysis; days you skip are left out rather than read as symptom-free.
+        Only days you confirm count, so a day you skip isn't mistaken for a day without symptoms.
       </div>
-      <div className="row">
+      <div className="stack">
         <button className="primary" onClick={confirm}>
           {nOnDay === 0 ? `No symptoms ${label}` : 'Yes, all logged'}
         </button>
-        <button className="secondary" onClick={onLogSymptoms}>Log a symptom first</button>
+        <button className="secondary" style={{ color: 'inherit' }} onClick={onLogSymptoms}>Log a symptom first</button>
       </div>
     </div>
   );
