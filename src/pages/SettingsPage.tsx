@@ -3,6 +3,8 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db, exportAll, importAll, markExported, parseBundle } from '../db';
 import { persistState, requestPersistence, type PersistState } from '../lib/storage';
 import { fmtTime } from '../hooks';
+import { isNative } from '../lib/platform';
+import { DEFAULT_REMINDER, parseReminder, type ReminderSettings } from '../lib/reminderSchedule';
 
 const PERSIST_TEXT: Record<PersistState, string> = {
   persisted: 'Your browser has agreed to keep this data unless you clear it yourself.',
@@ -16,17 +18,30 @@ export default function SettingsPage() {
   const [mode, setMode] = useState<'merge' | 'replace'>('merge');
   const [persist, setPersist] = useState<PersistState | null>(null);
   const lastExport = useLiveQuery(() => db.meta.get('lastExportAt'), [])?.value as number | undefined;
-  useEffect(() => { persistState().then(setPersist); }, []);
+  useEffect(() => { if (!isNative) persistState().then(setPersist); }, []);
 
   const doExport = async () => {
     const bundle = await exportAll();
-    const blob = new Blob([JSON.stringify(bundle, null, 1)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `reactrack-export-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const json = JSON.stringify(bundle, null, 1);
+    const fileName = `reactrack-export-${new Date().toISOString().slice(0, 10)}.json`;
+    if (isNative) {
+      // Web views can't download files: hand the file to the share sheet instead.
+      try {
+        const { shareExport } = await import('../lib/nativeStore');
+        await shareExport(fileName, json);
+      } catch (e) {
+        setMsg(`Export not saved: ${e instanceof Error ? e.message : String(e)}`);
+        return;
+      }
+    } else {
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
     await markExported();
     setMsg(`Exported ${bundle.eats.length} meals, ${bundle.reactions.length} symptoms, ${bundle.checkins.length} check-ins, ${bundle.products.length} products.`);
   };
@@ -55,14 +70,26 @@ export default function SettingsPage() {
 
       <div className="card">
         <h2 style={{ marginTop: 0 }}>Backup</h2>
-        <p className="muted small">
-          Everything lives on this device (IndexedDB). Export regularly — clearing
-          browser data clears your logs.
-        </p>
-        <p className="muted small">
-          {persist ? PERSIST_TEXT[persist] : '…'}{' '}
-          {lastExport ? `Last export: ${fmtTime(lastExport)}.` : 'Not exported yet.'}
-        </p>
+        {isNative ? (
+          <p className="muted small">
+            Everything lives on this phone, in the app's private storage, with a second
+            copy the app restores from if the first is ever cleared. Uninstalling the app
+            deletes both, so keep an export. To bring over logs from the web version,
+            export them there and import the file here.{' '}
+            {lastExport ? `Last export: ${fmtTime(lastExport)}.` : 'Not exported yet.'}
+          </p>
+        ) : (
+          <>
+            <p className="muted small">
+              Everything lives on this device (IndexedDB). Export regularly — clearing
+              browser data clears your logs.
+            </p>
+            <p className="muted small">
+              {persist ? PERSIST_TEXT[persist] : '…'}{' '}
+              {lastExport ? `Last export: ${fmtTime(lastExport)}.` : 'Not exported yet.'}
+            </p>
+          </>
+        )}
         {persist === 'not-persisted' && (
           <button className="secondary" style={{ marginBottom: 10 }}
             onClick={async () => setPersist(await requestPersistence())}>Ask the browser to keep my data</button>
@@ -77,6 +104,8 @@ export default function SettingsPage() {
         <input ref={fileRef} type="file" accept="application/json" hidden
           onChange={e => { const f = e.target.files?.[0]; if (f) doImport(f); e.target.value = ''; }} />
       </div>
+
+      {isNative && <ReminderCard />}
 
       <div className="card">
         <h2 style={{ marginTop: 0 }}>About the model</h2>
@@ -95,6 +124,50 @@ export default function SettingsPage() {
       </div>
 
       <button className="danger" onClick={wipe}>Delete all data</button>
+    </div>
+  );
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/** Native app: daily end-of-day check-in reminder. */
+function ReminderCard() {
+  const stored = useLiveQuery(() => db.meta.get('checkinReminder'), []);
+  const settings: ReminderSettings = stored === undefined ? DEFAULT_REMINDER : parseReminder(stored.value);
+  const [note, setNote] = useState<string | null>(null);
+  const saveSettings = (next: ReminderSettings) => db.meta.put({ key: 'checkinReminder', value: next });
+
+  const toggle = async (enabled: boolean) => {
+    setNote(null);
+    if (enabled) {
+      const { requestReminderPermission } = await import('../lib/reminders');
+      const perm = await requestReminderPermission();
+      if (perm !== 'granted') {
+        setNote('Notifications are turned off for ReacTrack. Turn them on in your phone\'s settings, then try again.');
+        return;
+      }
+    }
+    await saveSettings({ ...settings, enabled });
+  };
+
+  return (
+    <div className="card">
+      <h2 style={{ marginTop: 0 }}>Daily check-in reminder</h2>
+      <p className="muted small">
+        A notification at the time you pick, on days you haven't checked in yet.
+        Only checked-in days count in the analysis.
+      </p>
+      {note && <div className="notice">{note}</div>}
+      <label className="row" style={{ alignItems: 'center', gap: 8, marginBottom: 10 }}>
+        <input type="checkbox" checked={settings.enabled} style={{ width: 'auto' }}
+          onChange={e => { void toggle(e.target.checked); }} />
+        Remind me
+      </label>
+      <input type="time" value={`${pad2(settings.hour)}:${pad2(settings.minute)}`}
+        onChange={e => {
+          const [h, m] = e.target.value.split(':').map(Number);
+          if (Number.isInteger(h) && Number.isInteger(m)) void saveSettings({ ...settings, hour: h, minute: m });
+        }} />
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { db, noteUserWrite } from '../db';
 import { lookupProduct, productFromManualEntry, exposuresForPortion } from '../lib/off';
 import { startScanner, type StopFn } from '../lib/scanner';
+import { isNative } from '../lib/platform';
 import { scoreProduct } from '../lib/inference';
 import { fmtGrams, toLocalInput, fromLocalInput } from '../hooks';
 import type { Product, ModelState, RiskAssessment } from '../types';
@@ -47,8 +48,34 @@ export default function ScanPage({ model }: { model?: ModelState }) {
     }
   }, []);
 
+  // Native app: the scanner is a separate ML Kit screen opened by a button.
+  const [nativeMsg, setNativeMsg] = useState<string | null>(null);
+  const [nativeBusy, setNativeBusy] = useState(false);
+  const openNativeScanner = useCallback(async () => {
+    setNativeBusy(true);
+    setNativeMsg(null);
+    try {
+      const { scanNative } = await import('../lib/nativeScanner');
+      const code = await scanNative(setNativeMsg);
+      if (code) handleBarcode(code);
+    } catch (e) {
+      setNativeMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setNativeBusy(false);
+    }
+  }, [handleBarcode]);
   useEffect(() => {
-    if (phase.kind !== 'scanning') return;
+    if (!isNative) return;
+    let off: (() => void) | undefined, cancelled = false;
+    import('../lib/nativeScanner')
+      .then(m => m.onRestoredScan(handleBarcode))
+      .then(f => { if (cancelled) f(); else off = f; })
+      .catch(() => {});
+    return () => { cancelled = true; off?.(); };
+  }, [handleBarcode]);
+
+  useEffect(() => {
+    if (isNative || phase.kind !== 'scanning') return;
     let cancelled = false;
     setCamError(null);
     (async () => {
@@ -63,12 +90,20 @@ export default function ScanPage({ model }: { model?: ModelState }) {
     return (
       <div>
         <h1>Scan a product</h1>
-        <div className="scan-video-wrap">
-          <video ref={videoRef} muted playsInline />
-          <div className="scan-reticle" />
-        </div>
+        {isNative ? (
+          <button className="primary" style={{ marginBottom: 12 }}
+            disabled={nativeBusy || phase.kind === 'loading'} onClick={openNativeScanner}>
+            📷 Scan a barcode
+          </button>
+        ) : (
+          <div className="scan-video-wrap">
+            <video ref={videoRef} muted playsInline />
+            <div className="scan-reticle" />
+          </div>
+        )}
         {phase.kind === 'loading' && <div className="notice">Looking up {phase.barcode}…</div>}
         {camError && <div className="notice">{camError}</div>}
+        {nativeMsg && <div className="notice">{nativeMsg}</div>}
         <form
           onSubmit={e => { e.preventDefault(); if (manualCode.trim()) handleBarcode(manualCode.trim()); }}
           className="row"
@@ -95,7 +130,10 @@ export default function ScanPage({ model }: { model?: ModelState }) {
       model={model}
       justLogged={phase.kind === 'logged'}
       onLogged={() => setPhase({ kind: 'logged', product: phase.product })}
-      onRescan={() => setPhase({ kind: 'scanning' })}
+      onRescan={() => {
+        setPhase({ kind: 'scanning' });
+        if (isNative) void openNativeScanner();
+      }}
     />
   );
 }
