@@ -49,6 +49,15 @@ export interface EatEvent {
   // any group, but it still takes its share of a reaction's credit, so
   // scanned meals aren't blamed for it.
   unscanned?: boolean;
+  // Quick log: a meal the user described by picking ingredients (home
+  // cooking, a restaurant dish). exposures holds a nominal 1 g per picked
+  // group, because the real amounts are unknown; they never feed a dose.
+  quick?: boolean;
+  // Quick log only: groups the user said were NOT in it (the rest of the
+  // list they picked from, when they ticked "none of the others"). Without
+  // it, the meal only counts as containing what was picked, never as free of
+  // anything else.
+  absent?: string[];
 }
 
 /** End-of-day check-in: "any symptoms today?". A checked-in day is a day on
@@ -159,6 +168,31 @@ export interface ModelState {
   suspects: Suspect[];
   groups: GroupSummary[];
   checks: GroupCheck[];      // the user's own suspected sensitivities, checked against their logs
+  tests: TestSuggestion[];   // ways to separate a suspect from what it's usually eaten with
+}
+
+/**
+ * A simple test that would help the logs tell foods apart.
+ * - apart: a food the user nearly always eats in the same sitting as a
+ *   suspect (granola bar with yogurt). Eating it on its own tests it without
+ *   eating the suspect. The food itself has none of the suspects' groups.
+ * - aliased: the suspect is a set of groups that always come together in the
+ *   foods the user eats. Only a food with one and not the other can split
+ *   them, which means eating a suspect, so the app shows it only when no
+ *   symptom of that kind was logged as severe.
+ * The app never shows a test that involves a diagnosed allergy.
+ */
+export interface TestSuggestion {
+  kind: 'apart' | 'aliased';
+  symptomClass: SymptomClass;
+  suspectGroups: string[];
+  suspectLabels: string[];
+  barcode?: string;        // apart: the co-eaten food
+  foodName?: string;
+  withFoods?: string[];    // apart: the suspect foods it was eaten with, most often first
+  nTogether?: number;      // apart: sittings with both
+  nApart?: number;         // apart: times eaten without the suspect nearby
+  severe?: boolean;        // a symptom of this kind was logged as severe
 }
 
 /** Counts for one symptom class in a pre-named group's check. */

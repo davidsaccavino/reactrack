@@ -158,3 +158,14 @@ export async function shareExport(fileName: string, json: string): Promise<void>
   });
   await Share.share({ title: 'ReacTrack export', files: [uri], dialogTitle: 'Save your ReacTrack export' });
 }
+
+/** Hand a binary file (e.g. the doctor report PDF) to the share sheet. */
+export async function shareBinary(fileName: string, bytes: Uint8Array, title: string): Promise<void> {
+  const { Share } = await import('@capacitor/share');
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  const { uri } = await Filesystem.writeFile({
+    path: `exports/${fileName}`, directory: Directory.Cache, data: btoa(bin), recursive: true,
+  });
+  await Share.share({ title, files: [uri], dialogTitle: title });
+}

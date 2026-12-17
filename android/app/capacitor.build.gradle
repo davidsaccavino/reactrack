@@ -9,7 +9,9 @@ android {
 
 dependencies {
     implementation project(':capacitor-mlkit-barcode-scanning')
+    implementation project(':capacitor-mlkit-text-recognition')
     implementation project(':capacitor-app')
+    implementation project(':capacitor-camera')
     implementation project(':capacitor-filesystem')
     implementation project(':capacitor-local-notifications')
     implementation project(':capacitor-share')
