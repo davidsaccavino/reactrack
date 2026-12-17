@@ -8,6 +8,7 @@ import { mulberry } from './sim/simulate';
 import { wilson, rateRatio, rateDifference, strengthOf } from '../src/lib/stats';
 import { checkProductAllergies, fromFreeText, parseAllergies, type KnownAllergy } from '../src/lib/allergies';
 import { parseIngredientText, traceGroups } from '../src/lib/off';
+import { scanSummary } from '../src/lib/scanSummary';
 
 // Day boundaries are local time; pin the zone so results match on every machine.
 process.env.TZ = 'UTC';
@@ -194,6 +195,29 @@ const model = trainModel(planted.eats, planted.reactions);
   check('typed "lactose" maps to dairy', fromFreeText('lactose', 'suspected')[0]?.group === 'milk');
   check('typed unknown food kept as text', fromFreeText('Kiwi', 'diagnosed')[0]?.text === 'Kiwi');
   check('stored allergies validated', parseAllergies([{ id: 'milk', group: 'milk', kind: 'suspected' }, { id: 'x', kind: 'bogus' }, 7]).length === 1);
+}
+// ---------- one scan banner for allergies and log links ----------
+{
+  const peanutOnly: KnownAllergy[] = [{ id: 'peanut', group: 'peanut', kind: 'diagnosed' }];
+  const yogurt = mkProduct({ milk: 176, sugar: 10 });
+  const risk = scoreProduct(model, yogurt, 100);
+  const s = scanSummary(checkProductAllergies(yogurt, 100, peanutOnly), risk)!;
+  check('no listed allergy but a log-linked trigger → amber, not green', s.level === 'amber', s.level);
+  check('banner names the log link', s.title === 'Contains a food linked to your symptoms', s.title);
+  check('banner lists the trigger and amount', s.lines.some(l => /milk \/ dairy \(about 176 g\).*linked to your symptoms/.test(l)), s.lines.join(' | '));
+  const none = scanSummary(null, risk);
+  check('log-linked trigger shows a banner even with no allergies listed', none?.level === 'amber', none?.level);
+  const peanutBar = mkProduct({ peanut: 20, milk: 30 });
+  const both = scanSummary(checkProductAllergies(peanutBar, 100, peanutOnly), scoreProduct(model, peanutBar, 100))!;
+  check('diagnosed allergy outranks a log link → red', both.level === 'red' && both.title === 'Contains peanut', both.title);
+  check('red banner still lists the log link', both.lines.some(l => /linked to your symptoms in your logs/.test(l)), both.lines.join(' | '));
+  const crackers = mkProduct({ gluten: 40, corn: 5 });
+  const clean = scanSummary(checkProductAllergies(crackers, 100, peanutOnly), scoreProduct(model, crackers, 100))!;
+  check('green only with no listed allergy and no log link', clean.level === 'green', clean.level);
+  check('green says it has none of the log-linked foods', /none of the foods your logs link/.test(clean.body ?? ''), clean.body);
+  check('nothing listed and nothing linked → no banner', scanSummary(null, scoreProduct(model, crackers, 100)) === null);
+  const bare = { ...mkProduct({}), ingredients: [] };
+  check('no ingredient list and no link → gray', scanSummary(checkProductAllergies(bare, 100, peanutOnly), scoreProduct(model, bare, 100))?.level === 'gray');
 }
 {
   const r = parseIngredientText('oats, sugar. May contain peanuts. Contains: milk.');

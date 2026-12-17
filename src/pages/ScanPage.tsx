@@ -7,7 +7,8 @@ import { scoreProduct } from '../lib/inference';
 import { GROUP_LABEL } from '../lib/triggers';
 import { fmtGrams, toLocalInput, fromLocalInput } from '../hooks';
 import type { Product, ModelState, RiskAssessment } from '../types';
-import { allergyShort, checkProductAllergies, type AllergyCheckResult, type KnownAllergy } from '../lib/allergies';
+import { checkProductAllergies, type KnownAllergy } from '../lib/allergies';
+import { scanSummary, type ScanSummary } from '../lib/scanSummary';
 import Icon, { PageHead } from '../components/Icon';
 
 type Phase =
@@ -158,6 +159,7 @@ function ProductResult({ product, model, allergies, justLogged, onLogged, onResc
   const [when, setWhen] = useState(() => toLocalInput(Date.now()));
   const risk: RiskAssessment | null = model ? scoreProduct(model, product, portion) : null;
   const allergyCheck = allergies.length ? checkProductAllergies(product, portion, allergies) : null;
+  const summary = scanSummary(allergyCheck, risk);
 
   const logEat = async () => {
     const t = fromLocalInput(when);
@@ -182,7 +184,7 @@ function ProductResult({ product, model, allergies, justLogged, onLogged, onResc
         </div>
       </div>
 
-      {allergyCheck && <AllergyBanner check={allergyCheck} />}
+      {summary && <ScanBanner summary={summary} />}
       {risk && <RiskCard risk={risk} />}
 
       <div className="card">
@@ -215,51 +217,21 @@ function ProductResult({ product, model, allergies, justLogged, onLogged, onResc
   );
 }
 
-function AllergyBanner({ check }: { check: AllergyCheckResult }) {
-  const fine = 'Always read the label too: product data can be missing or out of date.';
-  if (check.level === 'gray') {
-    return (
-      <div className="banner gray">
-        <span className="banner-icon"><Icon name="help" /></span>
-        <div>
-          <div className="banner-title">Can't check this product</div>
-          <div className="banner-body">It has no ingredient list in Open Food Facts, so ReacTrack can't tell whether it has your allergies. Read the label yourself.</div>
-        </div>
-      </div>
-    );
-  }
-  if (check.level === 'green') {
-    return (
-      <div className="banner green">
-        <span className="banner-icon"><Icon name="check" /></span>
-        <div>
-          <div className="banner-title">None of your listed allergies found</div>
-          <div className="banner-body">Based on its ingredient list and allergen info.</div>
-          <div className="fine">{fine}</div>
-        </div>
-      </div>
-    );
-  }
-  const first = check.hits[0];
-  const title = check.level === 'red'
-    ? `Contains ${check.hits.filter(h => h.allergy.kind === 'diagnosed' && h.how === 'contains').map(h => allergyShort(h.allergy).toLowerCase()).join(', ')}`
-    : first.how === 'contains' ? `Contains ${allergyShort(first.allergy).toLowerCase()}` : `May contain ${allergyShort(first.allergy).toLowerCase()}`;
+function ScanBanner({ summary }: { summary: ScanSummary }) {
+  const icon = summary.level === 'green' ? 'check' : summary.level === 'gray' ? 'help' : 'alert';
   return (
-    <div className={`banner ${check.level}`}>
-      <span className="banner-icon"><Icon name="alert" /></span>
+    <div className={`banner ${summary.level}`}>
+      <span className="banner-icon"><Icon name={icon} /></span>
       <div>
-        <div className="banner-title">{title}</div>
-        <ul className="banner-body">
-          {check.hits.map(h => (
-            <li key={`${h.allergy.id}-${h.how}`}>
-              {h.how === 'contains' ? 'Contains' : 'May contain traces of'} {allergyShort(h.allergy).toLowerCase()}
-              {h.how === 'contains' && h.grams != null && h.grams >= 0.05 ? ` (about ${fmtGrams(h.grams)})` : ''}
-              {' · '}{h.allergy.kind === 'diagnosed' ? 'your diagnosed allergy' : 'you think this bothers you'}
-            </li>
-          ))}
-        </ul>
-        {!check.hasIngredientList && <div className="fine">There's no full ingredient list, so other allergens can't be ruled out.</div>}
-        <div className="fine">{fine}</div>
+        <div className="banner-title">{summary.title}</div>
+        {summary.body && <div className="banner-body">{summary.body}</div>}
+        {summary.lines.length > 0 && (
+          <ul className="banner-body">{summary.lines.map(l => <li key={l}>{l}</li>)}</ul>
+        )}
+        {summary.noList && summary.level !== 'gray' && (
+          <div className="fine">There's no full ingredient list, so other allergens can't be ruled out.</div>
+        )}
+        {summary.level !== 'gray' && <div className="fine">Always read the label too: product data can be missing or out of date.</div>}
       </div>
     </div>
   );
@@ -280,7 +252,7 @@ function RiskCard({ risk }: { risk: RiskAssessment }) {
       </div>
     );
   }
-  const tone = risk.verdict === 'high' ? 'red' : risk.verdict === 'caution' ? 'amber' : 'gray';
+  const tone = risk.verdict === 'high' || risk.verdict === 'caution' ? 'amber' : 'gray'; // red is kept for diagnosed allergies
   return (
     <div className="card">
       <div className="link-head">
