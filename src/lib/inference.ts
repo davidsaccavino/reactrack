@@ -488,11 +488,18 @@ export function trainModel(
       nOtherFollowed: other.filter(i => fl[i]).length,
       refDoseGrams,
     });
-    for (const g of setGroups) excluded[fam.c].add(g);
+    // Later rounds leave out every meal with any amount of the suspect, not
+    // just the amount it was found at: a smaller dose can still cause some of
+    // the symptoms, and those would otherwise be pinned on whatever else is in
+    // that food (lemon juice in an egg mayonnaise).
+    const anyOf = setGroups.map(g => anyFeature.get(features[g].group) ?? g);
+    for (const g of [...setGroups, ...anyOf]) excluded[fam.c].add(g);
     suspectFeatures.push(setGroups);
-    // later rounds also leave out what was eaten in the same sitting as it
+    // ...and what was eaten in the same sitting as it
     const mask = new Uint8Array(eats.length);
-    for (let i = 0; i < eats.length; i++) if (inSet(i)) { mask[i] = 1; sameSitting(i, j => { mask[j] = 1; }); }
+    for (let i = 0; i < eats.length; i++) {
+      if (inSet(i) || anyOf.some(g => has(i, g))) { mask[i] = 1; sameSitting(i, j => { mask[j] = 1; }); }
+    }
     nearMasks.push({ c: fam.c, groups: setGroups.map(g => features[g].group), mask });
   }
 

@@ -238,5 +238,33 @@ check('dayKey is local YYYY-MM-DD', dayKey(Date.parse('2026-06-03T23:30:00')) ==
   check('flour dominates', fracs[0] > 0.25, `flour=${(fracs[0] * 100).toFixed(1)}%`);
 }
 
+// ---------- a found trigger in small amounts doesn't land on its companion ----------
+// Egg reacts at every dose, most at large ones, so the engine may find it "in
+// larger amounts". The mayonnaise carries a little egg and the only lemon.
+// The sandwiches' symptoms must not then be pinned on the lemon.
+{
+  const mayoMenus: [Record<string, number>, number][] = [
+    [{ egg: 60 }, 0.8], [{ egg: 45, gluten: 30 }, 0.8], [{ egg: 3, citrus: 0.2, gluten: 30 }, 0.45],
+    [{ gluten: 40 }, 0], [{ corn: 25 }, 0], [{ soy: 8, corn: 10 }, 0], [{ milk: 10, gluten: 20 }, 0], [{ corn: 30, soy: 3 }, 0],
+  ];
+  let eggFound = 0, citrus = 0;
+  for (let seed = 1; seed <= 20; seed++) {
+    const r = mulberry(seed);
+    const eats: EatEvent[] = [], reactions: ReactionEvent[] = [];
+    for (let d = 0; d < 60; d++) for (const h of [8, 13, 19]) {
+      const [meal, p] = mayoMenus[Math.floor(r() * mayoMenus.length)];
+      const ts = t0 + d * DAY + h * HOUR;
+      eats.push({ barcode: 'x', productName: 'm', timestamp: ts, portionGrams: 100, exposures: meal });
+      if (r() < p) reactions.push({ timestamp: ts + (1 + r() * 3) * HOUR, symptom: 'bloating', severity: 2 });
+      else if (r() < 0.03) reactions.push({ timestamp: ts + r() * 5 * HOUR, symptom: 'bloating', severity: 1 });
+    }
+    const m = trainModel(eats, reactions);
+    if (m.suspects.some(s => s.groups[0] === 'egg')) eggFound++;
+    if (m.suspects.some(s => s.groups.includes('citrus'))) citrus++;
+  }
+  check('egg found in small-dose companion setup', eggFound >= 19, `${eggFound}/20`);
+  check('lemon in the egg mayonnaise never flagged', citrus === 0, `${citrus}/20`);
+}
+
 console.log(failures === 0 ? '\nALL TESTS PASSED' : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);
