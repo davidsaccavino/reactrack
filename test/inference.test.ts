@@ -5,6 +5,9 @@ import { trainModel, scoreProduct, dayKey, ENGINE } from '../src/lib/inference';
 import { estimateMassFractions } from '../src/lib/massEstimate';
 import type { EatEvent, ReactionEvent, CheckIn, Product } from '../src/types';
 import { mulberry } from './sim/simulate';
+import { wilson, rateRatio, rateDifference, strengthOf } from '../src/lib/stats';
+import { checkProductAllergies, fromFreeText, parseAllergies, type KnownAllergy } from '../src/lib/allergies';
+import { parseIngredientText, traceGroups } from '../src/lib/off';
 
 // Day boundaries are local time; pin the zone so results match on every machine.
 process.env.TZ = 'UTC';
@@ -112,6 +115,89 @@ const model = trainModel(planted.eats, planted.reactions);
   const unscanned: EatEvent[] = planted.eats.map(e => ({ ...e, exposures: {}, unscanned: true }));
   const mu = trainModel(unscanned, planted.reactions);
   check('unscanned meals are never analysed', mu.nAnalysed === 0 && mu.suspects.length === 0);
+}
+
+// ---------- confidence ranges ----------
+{
+  const w = wilson(26, 42);
+  check('Wilson 26/42 ≈ 46%–75%', Math.abs(w.lo - 0.465) < 0.01 && Math.abs(w.hi - 0.752) < 0.01, `${w.lo.toFixed(3)}-${w.hi.toFixed(3)}`);
+  const z = wilson(0, 15);
+  check('Wilson 0/15 starts at 0 and stays below 25%', z.lo === 0 && z.hi < 0.25, z.hi.toFixed(3));
+  const rr = rateRatio(26, 42, 25, 100);
+  check('ratio 62% vs 25% ≈ 2.5, range excludes 1', Math.abs(rr.est - 2.476) < 0.01 && rr.lo > 1.5 && rr.hi < 4, `${rr.lo.toFixed(2)}-${rr.hi.toFixed(2)}`);
+  const r0 = rateRatio(0, 20, 10, 80);
+  check('ratio with a zero count stays finite', Number.isFinite(r0.lo) && Number.isFinite(r0.hi) && r0.est < 1);
+  const d = rateDifference(26, 42, 25, 100);
+  check('difference range contains the estimate', d.lo < d.est && d.est < d.hi && d.lo > 0, `${d.lo.toFixed(3)}..${d.hi.toFixed(3)}`);
+  check('strength from the low end of the range', strengthOf({ est: 5, lo: 3.2, hi: 8 }) === 'strong'
+    && strengthOf({ est: 2.5, lo: 1.7, hi: 3.6 }) === 'likely' && strengthOf({ est: 1.8, lo: 1.1, hi: 3 }) === 'possible');
+}
+
+// ---------- plain-language counts on suspects ----------
+{
+  const milk = model.suspects.find(s => s.groups.includes('milk'))!;
+  check('suspect carries counts for the comparison meals',
+    milk.nOther > 0 && Math.abs(milk.nOtherFollowed / milk.nOther - milk.rateOther) < 1e-9, `${milk.nOtherFollowed}/${milk.nOther}`);
+}
+
+// ---------- checking sensitivities the user named ----------
+{
+  const m = trainModel(planted.eats, planted.reactions, [], ['milk', 'corn', 'gluten', 'peanut']);
+  const by = (g: string) => m.checks.find(c => c.group === g)!;
+  check('named milk: logs support it', by('milk').verdict === 'supported', `${by('milk').verdict} p=${by('milk').pValue}`);
+  check('named milk: strongest for gut symptoms', by('milk').best?.symptomClass === 'gi');
+  check('named corn: not supported', by('corn').verdict !== 'supported', by('corn').verdict);
+  check('named gluten (eaten with milk): not supported', by('gluten').verdict !== 'supported', by('gluten').verdict);
+  check('named gluten: milk meals left out of its comparison', !!by('gluten').best?.leftOut?.includes('Milk / dairy'), by('gluten').best?.leftOut?.join(','));
+  check('never-eaten peanut: too few meals', by('peanut').verdict === 'too-few' && by('peanut').nExposed === 0);
+  const early = trainModel(planted.eats.slice(0, 20), planted.reactions.slice(0, 2), [], ['milk']);
+  check('not ready: check says so', early.checks[0]?.verdict === 'not-ready');
+  const none = trainModel(planted.eats, planted.reactions);
+  check('no named groups: no checks', none.checks.length === 0);
+  // a user with no trigger at all who names one food: corn eaten every day, symptoms random
+  const r = mulberry(5);
+  const eats: EatEvent[] = [], reactions: ReactionEvent[] = [];
+  for (let d = 0; d < 60; d++) for (const h of [8, 13, 19]) {
+    eats.push({ barcode: 'x', productName: 'm', timestamp: t0 + d * DAY + h * HOUR, portionGrams: 100,
+      exposures: r() < 0.5 ? { corn: 20, gluten: 10 } : { gluten: 30 } });
+    if (r() < 0.08) reactions.push({ timestamp: t0 + d * DAY + (h + 2) * HOUR, symptom: 'bloating', severity: 1 });
+  }
+  const mc = trainModel(eats, reactions, [], ['corn']);
+  check('named food with no effect, 60 days: "no sign" or "not clear", never supported',
+    mc.checks[0].verdict === 'unlikely' || mc.checks[0].verdict === 'unclear', mc.checks[0].verdict);
+}
+
+// ---------- allergies at scan time ----------
+{
+  const list: KnownAllergy[] = [
+    { id: 'peanut', group: 'peanut', kind: 'diagnosed' },
+    { id: 'milk', group: 'milk', kind: 'suspected' },
+    { id: 'text:kiwi', text: 'kiwi', kind: 'diagnosed' },
+  ];
+  const prod = (groups: Record<string, number>, extra: Partial<Product> = {}): Product => ({ ...mkProduct(groups), ...extra });
+  const red = checkProductAllergies(prod({ peanut: 20, gluten: 30 }), 100, list);
+  check('diagnosed allergy in product → red', red.level === 'red' && red.hits[0].allergy.id === 'peanut', red.level);
+  const trace = checkProductAllergies(prod({ gluten: 30 }, { traceTags: ['en:peanuts'] }), 100, list);
+  check('diagnosed allergy as "may contain" → amber', trace.level === 'amber' && trace.hits[0].how === 'may-contain', trace.level);
+  const susp = checkProductAllergies(prod({ milk: 10 }), 100, list);
+  check('suspected sensitivity in product → amber', susp.level === 'amber' && susp.hits[0].grams === 10, susp.level);
+  const clean = checkProductAllergies(prod({ gluten: 30, corn: 5 }), 100, list);
+  check('none found → green', clean.level === 'green' && clean.hits.length === 0);
+  const nodata = checkProductAllergies({ ...prod({}), ingredients: [] }, 100, list);
+  check('no ingredient list → gray, never green', nodata.level === 'gray');
+  const kiwi = checkProductAllergies(prod({ gluten: 10 }, { ingredientsText: 'sugar, kiwi puree, pectin' }), 100,
+    list);
+  check('free-text allergy matched in label text', kiwi.level === 'red', kiwi.level);
+  const withMay = prod({ gluten: 10 }, { ingredientsText: 'oats, sugar. May contain peanuts and tree nuts.' });
+  check('label "may contain" statement read as traces', traceGroups(withMay).includes('peanut') && traceGroups(withMay).includes('tree_nut'),
+    traceGroups(withMay).join(','));
+  check('typed "lactose" maps to dairy', fromFreeText('lactose', 'suspected')[0]?.group === 'milk');
+  check('typed unknown food kept as text', fromFreeText('Kiwi', 'diagnosed')[0]?.text === 'Kiwi');
+  check('stored allergies validated', parseAllergies([{ id: 'milk', group: 'milk', kind: 'suspected' }, { id: 'x', kind: 'bogus' }, 7]).length === 1);
+}
+{
+  const r = parseIngredientText('oats, sugar. May contain peanuts. Contains: milk.');
+  check('"Contains:" after a trace warning still read', r.declared.includes('milk') && !!r.mayContain && !/milk/.test(r.mayContain), JSON.stringify(r.declared));
 }
 
 check('dayKey is local YYYY-MM-DD', dayKey(Date.parse('2026-06-03T23:30:00')) === '2026-06-03');

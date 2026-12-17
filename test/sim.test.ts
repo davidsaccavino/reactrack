@@ -116,5 +116,39 @@ const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
   check('gluten, 30 days: found in ≥ 90%', r.found >= 0.9, pct(r.found));
 }
 
+// ---------- sensitivities the user names in advance ----------
+function runChecks(s: Scenario, named: string[]) {
+  let ready = 0;
+  const sup: Record<string, number> = {}, unl: Record<string, number> = {};
+  for (let k = 1; k <= N; k++) {
+    const { eats, reactions, checkins } = simulate(k * 7919, s);
+    const m = trainModel(eats, reactions, checkins, named);
+    if (!m.ready) continue;
+    ready++;
+    for (const c of m.checks) {
+      if (c.verdict === 'supported') sup[c.group] = (sup[c.group] ?? 0) + 1;
+      if (c.verdict === 'unlikely') unl[c.group] = (unl[c.group] ?? 0) + 1;
+    }
+  }
+  const d = Math.max(ready, 1);
+  return { supported: (g: string) => (sup[g] ?? 0) / d, unlikely: (g: string) => (unl[g] ?? 0) / d };
+}
+{
+  const r = runChecks({ ...BASE, bgPerDay: 0.3 }, ['milk', 'gluten']);
+  check('no trigger, named milk + gluten: "supported" for either < 5%',
+    r.supported('milk') + r.supported('gluten') < 0.05, `${pct(r.supported('milk'))} + ${pct(r.supported('gluten'))}`);
+}
+{
+  const r = runChecks({ ...BASE, bgPerDay: 0.3, days: 90 }, ['milk']);
+  check('no trigger, named milk, 90 days: "supported" < 6%', r.supported('milk') < 0.06, pct(r.supported('milk')));
+  console.log(`      (named milk, no trigger, 90 days: "no sign in your logs" for ${pct(r.unlikely('milk'))})`);
+}
+{
+  const r = runChecks({ ...BASE, trigger: 'milk' }, ['milk', 'gluten']);
+  check('milk trigger, named milk: supported in ≥ 90%', r.supported('milk') >= 0.9, pct(r.supported('milk')));
+  check('milk trigger, named gluten (eaten with milk): supported ≤ 8%', r.supported('gluten') <= 0.08, pct(r.supported('gluten')));
+  check('milk trigger, named milk: never "no sign"', r.unlikely('milk') === 0, pct(r.unlikely('milk')));
+}
+
 console.log(failures === 0 ? '\nALL SIMULATION CHECKS PASSED' : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

@@ -3,6 +3,7 @@ import type { Product, EatEvent, ReactionEvent, CheckIn } from './types';
 import { MAPPING_VERSION } from './lib/triggers';
 import { regroupProduct, exposuresForPortion } from './lib/off';
 import { requestPersistence } from './lib/storage';
+import { ALLERGIES_KEY, ALLERGY_SETUP_KEY, parseAllergies, type KnownAllergy } from './lib/allergies';
 
 export interface MetaRow { key: string; value: unknown }
 
@@ -95,13 +96,25 @@ export interface ExportBundle {
   eats: EatEvent[];
   reactions: ReactionEvent[];
   checkins: CheckIn[];
+  knownAllergies?: KnownAllergy[];
+}
+
+export async function getKnownAllergies(): Promise<KnownAllergy[]> {
+  return parseAllergies(await getMeta(ALLERGIES_KEY));
+}
+export async function saveKnownAllergies(list: KnownAllergy[]) {
+  await db.transaction('rw', db.meta, async () => {
+    await db.meta.put({ key: ALLERGIES_KEY, value: list });
+    await db.meta.put({ key: ALLERGY_SETUP_KEY, value: Date.now() });
+  });
+  await noteUserWrite();
 }
 
 export async function exportAll(): Promise<ExportBundle> {
-  const [products, eats, reactions, checkins] = await Promise.all([
-    db.products.toArray(), db.eats.toArray(), db.reactions.toArray(), db.checkins.toArray(),
+  const [products, eats, reactions, checkins, knownAllergies] = await Promise.all([
+    db.products.toArray(), db.eats.toArray(), db.reactions.toArray(), db.checkins.toArray(), getKnownAllergies(),
   ]);
-  return { version: 2, exportedAt: Date.now(), mappingVersion: MAPPING_VERSION, products, eats, reactions, checkins };
+  return { version: 2, exportedAt: Date.now(), mappingVersion: MAPPING_VERSION, products, eats, reactions, checkins, knownAllergies };
 }
 
 export async function markExported() {
@@ -139,6 +152,7 @@ export function parseBundle(raw: unknown): ExportBundle {
     eats: eats as EatEvent[],
     reactions: reactions as ReactionEvent[],
     checkins: checkins as CheckIn[],
+    ...(Array.isArray(raw.knownAllergies) ? { knownAllergies: parseAllergies(raw.knownAllergies) } : {}),
   };
 }
 
@@ -155,6 +169,12 @@ export async function importAll(raw: unknown, mode: 'merge' | 'replace') {
     await db.eats.bulkPut(eats);
     await db.reactions.bulkPut(reactions);
     await db.checkins.bulkPut(bundle.checkins);
+    if (bundle.knownAllergies) {
+      const mine = mode === 'merge' ? parseAllergies((await db.meta.get(ALLERGIES_KEY))?.value) : [];
+      const merged = [...mine, ...bundle.knownAllergies.filter(a => !mine.some(m => m.id === a.id))];
+      await db.meta.put({ key: ALLERGIES_KEY, value: merged });
+      await db.meta.put({ key: ALLERGY_SETUP_KEY, value: Date.now() });
+    }
     // An older file's groups come from an older mapping: re-derive them.
     if (bundle.mappingVersion < MAPPING_VERSION) await db.meta.put({ key: 'mappingVersion', value: bundle.mappingVersion });
   });

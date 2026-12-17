@@ -2,9 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, exportAll, importAll, markExported, parseBundle } from '../db';
 import { persistState, requestPersistence, type PersistState } from '../lib/storage';
-import { fmtTime } from '../hooks';
+import { fmtTime, useKnownAllergies } from '../hooks';
 import { isNative } from '../lib/platform';
 import { DEFAULT_REMINDER, parseReminder, type ReminderSettings } from '../lib/reminderSchedule';
+import { allergyName } from '../lib/allergies';
+import AllergySetup from '../components/AllergySetup';
+import { PageHead } from '../components/Icon';
 
 const PERSIST_TEXT: Record<PersistState, string> = {
   persisted: 'Your browser has agreed to keep this data unless you clear it yourself.',
@@ -17,6 +20,8 @@ export default function SettingsPage() {
   const [msg, setMsg] = useState<string | null>(null);
   const [mode, setMode] = useState<'merge' | 'replace'>('merge');
   const [persist, setPersist] = useState<PersistState | null>(null);
+  const allergies = useKnownAllergies();
+  const [editing, setEditing] = useState(false);
   const lastExport = useLiveQuery(() => db.meta.get('lastExportAt'), [])?.value as number | undefined;
   useEffect(() => { if (!isNative) persistState().then(setPersist); }, []);
 
@@ -59,17 +64,36 @@ export default function SettingsPage() {
 
   const wipe = async () => {
     if (!confirm('Delete ALL local data? Export first if you want a backup.')) return;
-    await Promise.all([db.products.clear(), db.eats.clear(), db.reactions.clear(), db.checkins.clear()]);
+    await Promise.all([db.products.clear(), db.eats.clear(), db.reactions.clear(), db.checkins.clear(),
+      db.meta.delete('knownAllergies')]);
     setMsg('All data deleted.');
   };
 
+  if (editing && allergies) {
+    return <AllergySetup initial={allergies} onDone={() => setEditing(false)} />;
+  }
+
   return (
     <div>
-      <h1>Settings & data</h1>
+      <PageHead title="Settings" />
       {msg && <div className="notice">{msg}</div>}
 
       <div className="card">
-        <h2 style={{ marginTop: 0 }}>Backup</h2>
+        <h3>Your allergies & sensitivities</h3>
+        {allergies && allergies.length > 0 ? (
+          <div className="chips">
+            {allergies.map(a => (
+              <span key={a.id} className={`badge ${a.kind === 'diagnosed' ? 'red' : 'amber'}`}>
+                {allergyName(a)} · {a.kind === 'diagnosed' ? 'diagnosed' : 'I think so'}
+              </span>
+            ))}
+          </div>
+        ) : <p className="muted">None listed. Add any you have and ReacTrack flags them when you scan.</p>}
+        <button className="tonal" onClick={() => setEditing(true)}>Edit</button>
+      </div>
+
+      <div className="card">
+        <h3>Backup</h3>
         {isNative ? (
           <p className="muted small">
             Everything lives on this phone, in the app's private storage, with a second
@@ -94,13 +118,14 @@ export default function SettingsPage() {
           <button className="secondary" style={{ marginBottom: 10 }}
             onClick={async () => setPersist(await requestPersistence())}>Ask the browser to keep my data</button>
         )}
-        <button className="primary" onClick={doExport}>Export JSON</button>
-        <div style={{ height: 10 }} />
-        <div className="row" style={{ marginBottom: 10 }}>
-          <button className={mode === 'merge' ? 'primary' : 'secondary'} onClick={() => setMode('merge')}>Merge</button>
-          <button className={mode === 'replace' ? 'primary' : 'secondary'} onClick={() => setMode('replace')}>Replace</button>
+        <button className="primary" onClick={doExport}>Export a backup</button>
+        <div style={{ height: 18 }} />
+        <div className="muted small" style={{ marginBottom: 6 }}>When importing a backup:</div>
+        <div className="seg">
+          <button className={mode === 'merge' ? 'sel' : ''} onClick={() => setMode('merge')}>Add to my logs</button>
+          <button className={mode === 'replace' ? 'sel' : ''} onClick={() => setMode('replace')}>Replace my logs</button>
         </div>
-        <button className="secondary" onClick={() => fileRef.current?.click()}>Import JSON…</button>
+        <button className="secondary" onClick={() => fileRef.current?.click()}>Import a backup…</button>
         <input ref={fileRef} type="file" accept="application/json" hidden
           onChange={e => { const f = e.target.files?.[0]; if (f) doImport(f); e.target.value = ''; }} />
       </div>
@@ -108,7 +133,7 @@ export default function SettingsPage() {
       {isNative && <ReminderCard />}
 
       <div className="card">
-        <h2 style={{ marginTop: 0 }}>About the model</h2>
+        <h3>About ReacTrack</h3>
         <p className="muted small">
           Trained entirely on-device from your own logs; nothing is uploaded anywhere.
           Product data comes from Open Food Facts. Ingredient amounts are estimated
@@ -152,14 +177,14 @@ function ReminderCard() {
 
   return (
     <div className="card">
-      <h2 style={{ marginTop: 0 }}>Daily check-in reminder</h2>
+      <h3>Daily check-in reminder</h3>
       <p className="muted small">
         A notification at the time you pick, on days you haven't checked in yet.
         Only checked-in days count in the analysis.
       </p>
       {note && <div className="notice">{note}</div>}
-      <label className="row" style={{ alignItems: 'center', gap: 8, marginBottom: 10 }}>
-        <input type="checkbox" checked={settings.enabled} style={{ width: 'auto' }}
+      <label className="row" style={{ alignItems: 'center', gap: 12, marginBottom: 12, minHeight: 44 }}>
+        <input type="checkbox" checked={settings.enabled} style={{ flex: 'none' }}
           onChange={e => { void toggle(e.target.checked); }} />
         Remind me
       </label>

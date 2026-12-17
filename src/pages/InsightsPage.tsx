@@ -1,57 +1,79 @@
-import type { ModelState, Suspect } from '../types';
+import type { ReactNode } from 'react';
+import type { ModelState, Suspect, GroupCheck, ClassCounts, SymptomClass } from '../types';
 import { CLASS_LABEL } from '../types';
 import { fmtGrams } from '../hooks';
+import { rateRatio, wilson, fmtTimes, pct, strengthOf, STRENGTH_LABEL, type Range } from '../lib/stats';
+import { allergyName, groupName, type KnownAllergy } from '../lib/allergies';
+import { GROUP_LABEL } from '../lib/triggers';
+import { PageHead } from '../components/Icon';
 
-const pct = (x: number) => `${Math.round(x * 100)}%`;
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** "Milk / dairy" -> "milk / dairy" for use mid-sentence (keeps acronyms). */
+const lower = (s: string) => /^[A-Z]{2}/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1);
 
-export default function InsightsPage({ model }: { model?: ModelState }) {
+export default function InsightsPage({ model, allergies, onEditAllergies }: {
+  model?: ModelState; allergies?: KnownAllergy[]; onEditAllergies: () => void;
+}) {
   if (!model) return <div className="muted">Loading…</div>;
   const r = model.readiness;
   const shown = model.groups.filter(g => g.nExposed > 0).sort((a, b) => b.nExposed - a.nExposed);
+  const diagnosed = (allergies ?? []).filter(a => a.kind === 'diagnosed');
+  const suspected = (allergies ?? []).filter(a => a.kind === 'suspected');
 
   return (
     <div>
-      <h1>Your suspected triggers</h1>
+      <PageHead title="Your results" sub="Foods your logs link to symptoms. A link is a lead to test, not a diagnosis." />
 
-      <div className="card tight">
-        <div className="stat-row"><span className="muted">Meals logged</span><b>{model.nEats}</b></div>
-        <div className="stat-row"><span className="muted">…scanned, on days that count</span><b>{model.nAnalysed}</b></div>
-        <div className="stat-row"><span className="muted">Symptoms logged</span><b>{model.nReactions}</b></div>
-        <div className="stat-row"><span className="muted">Days checked in</span><b>{model.nCheckinDays}</b></div>
-      </div>
-
-      {model.legacyDays > 0 && (
-        <div className="muted small" style={{ margin: '4px 0 10px' }}>
-          {model.legacyDays} day{model.legacyDays === 1 ? '' : 's'} from before you started checking in are
-          counted as if every symptom was logged.
-        </div>
-      )}
-
-      {!model.ready && (
-        <div className="notice">
-          Not enough data yet. Naming a trigger needs {r.daysNeeded} days of logs ({r.days} so far),{' '}
-          {r.mealsNeeded} scanned meals on those days ({r.analysedMeals}) and {r.reactionsNeeded} logged
-          symptoms ({r.reactions}). Fewer than that, and a pattern can't be told apart from chance.
-        </div>
-      )}
+      {!model.ready && <ReadinessCard r={r} />}
 
       {model.ready && model.suspects.length === 0 && (
-        <div className="notice">
-          Nothing stands out beyond chance yet. With {model.nAnalysed} meals checked, no ingredient group is
-          followed by symptoms more often than a random reshuffle of your days would produce.
+        <div className="card">
+          <h3>No links found yet</h3>
+          <div className="muted">
+            Across {model.nAnalysed} meals, no food is followed by symptoms more often than chance would explain.
+            Keep logging: a real link usually shows up within a few weeks.
+          </div>
         </div>
       )}
 
       {model.suspects.length > 0 && <>
-        <h2>Suspects</h2>
-        {model.suspects.map((s, i) => <SuspectCard key={i} s={s} />)}
-        <div className="muted small" style={{ marginBottom: 10 }}>
-          Each suspect passed a check across every ingredient group at once: your symptom days were shifted
-          against your meal days {model.nPermutations} times, and a pattern this strong came up by chance in
-          fewer than 1 in 20 of them. A suspect is a lead to test (for example by leaving it out for two weeks),
-          not a diagnosis.
-        </div>
+        <h2>Foods linked to your symptoms</h2>
+        {model.suspects.map((s, i) => <LinkCard key={i} s={s} nShuffles={model.nPermutations} />)}
       </>}
+
+      {(allergies ?? []).length > 0 && <>
+        <h2>Allergies & sensitivities you told us about</h2>
+        {suspected.map(a => {
+          const check = model.checks.find(c => c.group === a.group);
+          return <CheckCard key={a.id} allergy={a} check={check} model={model} />;
+        })}
+        {diagnosed.length > 0 && (
+          <div className="card">
+            <div className="link-head">
+              <div className="link-title">{diagnosed.map(allergyName).join(', ')}</div>
+              <span className="badge red">Diagnosed</span>
+            </div>
+            <div className="muted">
+              Always flagged when you scan. These aren't tested against your logs, and you shouldn't eat them to test.
+            </div>
+          </div>
+        )}
+        <button className="text" onClick={onEditAllergies}>Edit your list</button>
+      </>}
+
+      <h2>Your logs</h2>
+      <div className="card tight">
+        <div className="stat-row"><span>Meals logged</span><b>{model.nEats}</b></div>
+        <div className="stat-row"><span>Scanned meals on days that count</span><b>{model.nAnalysed}</b></div>
+        <div className="stat-row"><span>Symptoms logged</span><b>{model.nReactions}</b></div>
+        <div className="stat-row"><span>Days checked in</span><b>{model.nCheckinDays}</b></div>
+      </div>
+      {model.legacyDays > 0 && (
+        <p className="section-note" style={{ marginTop: 0 }}>
+          {model.legacyDays} day{model.legacyDays === 1 ? '' : 's'} from before you started checking in are
+          counted as if every symptom was logged.
+        </p>
+      )}
 
       {shown.length > 0 && <>
         <h2>What you've eaten</h2>
@@ -59,36 +81,186 @@ export default function InsightsPage({ model }: { model?: ModelState }) {
           {shown.map(g => (
             <div className="stat-row" key={g.group}>
               <span>{g.label}</span>
-              <span className="muted small">
+              <span className="muted small" style={{ textAlign: 'right' }}>
                 {g.nExposed} meal{g.nExposed === 1 ? '' : 's'}, {g.nExposedFollowed} followed by symptoms
               </span>
             </div>
           ))}
         </div>
       </>}
-
-      {shown.length === 0 && <div className="muted">No scanned meals on checked-in days yet.</div>}
     </div>
   );
 }
 
-function SuspectCard({ s }: { s: Suspect }) {
-  const name = s.labels.map((l, i) => {
-    const min = s.minGrams[s.groups[i]];
-    return min != null ? `${l} in larger amounts (about ${fmtGrams(min)} or more)` : l;
-  }).join(' + ');
-  const rate = s.nExposed ? s.nExposedFollowed / s.nExposed : 0;
+function ReadinessCard({ r }: { r: ModelState['readiness'] }) {
+  const parts = [
+    Math.min(r.days / r.daysNeeded, 1),
+    Math.min(r.analysedMeals / r.mealsNeeded, 1),
+    Math.min(r.reactions / r.reactionsNeeded, 1),
+  ];
+  const done = Math.round(100 * Math.min(...parts));
   return (
-    <div className="card tight">
-      <div className="stat-row" style={{ borderBottom: 'none', paddingBottom: 2 }}>
-        <b>{name}</b>
-        <span className="badge high">{CLASS_LABEL[s.symptomClass]}</span>
+    <div className="card">
+      <h3>Still learning ({done}%)</h3>
+      <div className="muted">
+        To tell a real link from chance, ReacTrack needs {r.daysNeeded} days of logs ({r.days} so far),{' '}
+        {r.mealsNeeded} scanned meals ({r.analysedMeals}) and {r.reactionsNeeded} logged symptoms ({r.reactions}).
       </div>
-      <div className="muted small">
-        {s.nExposedFollowed} of {s.nExposed} meals with it were followed by {CLASS_LABEL[s.symptomClass]} ({pct(rate)}),
-        against {pct(s.rateOther)} of your other meals. Chance check: p = {s.pValue.toFixed(3)}.
-        {s.groups.length > 1 && ' You have almost never eaten these apart, so your logs cannot tell which one it is.'}
+      <div className="progressbar"><div style={{ width: `${done}%` }} /></div>
+    </div>
+  );
+}
+
+/** "about 2.5 times as often (likely between 1.7 and 3.6 times)" */
+function ratioSentence(ratio: Range): string {
+  const mid = `about ${fmtTimes(ratio.est)} times as often`;
+  if (ratio.lo < 1) return `${mid}. The likely range runs from about the same up to ${fmtTimes(ratio.hi)} times as often`;
+  return `${mid}, likely somewhere between ${fmtTimes(ratio.lo)} and ${fmtTimes(ratio.hi)} times`;
+}
+
+/** Two bars: how often symptoms followed meals with the food, and other meals, each with its likely range. */
+function RateBars({ name, k, n, baseK, baseN }: { name: string; k: number; n: number; baseK: number; baseN: number }) {
+  const a = wilson(k, n), b = wilson(baseK, baseN);
+  const bar = (cls: string, label: string, count: string, r: Range) => (
+    <div className={`rate-bar ${cls}`}>
+      <div className="rb-label"><span>{label}</span><b>{count}</b></div>
+      <div className="rb-track">
+        <div className="rb-range" style={{ left: `${r.lo * 100}%`, width: `${Math.max(1, (r.hi - r.lo) * 100)}%` }} />
+        <div className="rb-dot" style={{ left: `${r.est * 100}%` }} />
       </div>
+    </div>
+  );
+  return (
+    <div className="rate-bars">
+      {bar('focus', `Meals with ${name}`, `${k} of ${n} (${pct(a.est)})`, a)}
+      {bar('base', 'Your other meals', `${baseK} of ${baseN} (${pct(b.est)})`, b)}
+      <div className="rb-axis"><span>0%</span><span>Shaded: likely range</span><span>100%</span></div>
+    </div>
+  );
+}
+
+function suspectName(s: Suspect) {
+  return s.labels.map((l, i) => {
+    const min = s.minGrams[s.groups[i]];
+    return min != null ? `${l} (about ${fmtGrams(min)} or more)` : l;
+  }).join(' + ');
+}
+
+function LinkCard({ s, nShuffles }: { s: Suspect; nShuffles: number }) {
+  const name = suspectName(s);
+  const ratio = rateRatio(s.nExposedFollowed, s.nExposed, s.nOtherFollowed, s.nOther);
+  const strength = strengthOf(ratio, s.pValue);
+  const sym = CLASS_LABEL[s.symptomClass];
+  return (
+    <div className="card">
+      <div className="link-head">
+        <div className="link-title">{name}</div>
+        <span className={`badge ${strength === 'possible' ? 'amber' : 'red'}`}>{STRENGTH_LABEL[strength]}</span>
+      </div>
+      <div>
+        {cap(sym)} followed meals with {lower(name)} {ratioSentence(ratio)}.
+      </div>
+      <RateBars name={lower(name)} k={s.nExposedFollowed} n={s.nExposed} baseK={s.nOtherFollowed} baseN={s.nOther} />
+      {s.groups.length > 1 && (
+        <div className="notice" style={{ marginTop: 10 }}>
+          You have almost always eaten these together, so your logs can't tell which one it is.
+        </div>
+      )}
+      <details className="more">
+        <summary>What does this mean?</summary>
+        <div className="more-body stack">
+          <p>
+            The range is a 95% confidence range: given how many meals you've logged, the real figure is very
+            likely inside it. More meals make it narrower.
+          </p>
+          <p>
+            Before naming a link, ReacTrack shifts your symptom days against your meal days ({nShuffles} times) to see
+            how strong a pattern chance alone produces across all foods at once. This one was stronger than chance
+            in at least 19 out of 20 of those. Because it's the strongest of many foods, its real size is more
+            likely near the low end of the range.
+          </p>
+          <p>
+            "Linked" doesn't mean it causes your symptoms. To test it, leave it out for two weeks and see whether
+            symptoms ease, ideally with a doctor or dietitian. Don't test a food you've had a serious reaction to.
+          </p>
+        </div>
+      </details>
+    </div>
+  );
+}
+
+const VERDICT_BADGE: Record<GroupCheck['verdict'], [string, string]> = {
+  supported: ['amber', 'Your logs support this'],
+  unlikely: ['green', 'No sign in your logs'],
+  unclear: ['gray', 'Not clear yet'],
+  'too-few': ['gray', 'Not enough meals yet'],
+  'not-ready': ['gray', 'Still learning'],
+};
+
+function CheckCard({ allergy, check, model }: { allergy: KnownAllergy; check?: GroupCheck; model: ModelState }) {
+  const title = allergyName(allergy);
+  const short = lower(allergy.group ? (GROUP_LABEL[allergy.group] ?? groupName(allergy.group)) : title);
+  // Free-text entries that map to no ingredient group can only be flagged, not checked.
+  if (!allergy.group || !check) {
+    return (
+      <div className="card">
+        <div className="link-head"><div className="link-title">{title}</div><span className="badge gray">Flagged only</span></div>
+        <div className="muted">
+          Flagged when a label mentions it. ReacTrack can't check it against your logs because it doesn't
+          match one of the ingredient groups it tracks.
+        </div>
+      </div>
+    );
+  }
+  const [tone, badge] = VERDICT_BADGE[check.verdict];
+  const others = model.suspects.filter(s => !s.groups.includes(check.group));
+  const elsewhere = others.length > 0 && check.verdict !== 'supported'
+    ? <div className="notice" style={{ marginTop: 10 }}>
+        Your symptoms track something else: {others.map(s => `${lower(suspectName(s))} (${CLASS_LABEL[s.symptomClass]})`).join('; ')}.
+      </div>
+    : null;
+  const best: ClassCounts | undefined = check.best;
+  const sym = (c: SymptomClass) => CLASS_LABEL[c];
+
+  let body: ReactNode;
+  if (check.verdict === 'not-ready' || check.verdict === 'too-few') {
+    body = <div className="muted">
+      {check.verdict === 'not-ready'
+        ? 'ReacTrack needs a few more weeks of logs before it can check this. '
+        : 'ReacTrack needs at least 5 scanned meals with it, on days you checked in, to check this. '}
+      So far: {check.nExposed} meal{check.nExposed === 1 ? '' : 's'} with {short}.
+    </div>;
+  } else if (best) {
+    const ratio = rateRatio(best.nExposedFollowed, best.nExposed, best.nOtherFollowed, best.nOther);
+    const lead = check.verdict === 'supported'
+      ? <>{cap(sym(best.symptomClass))} followed meals with {short} {ratioSentence(ratio)}.</>
+      : check.verdict === 'unlikely'
+        ? <>Symptoms after meals with {short} came about as often as after your other meals. If it does affect you,
+            the effect looks small. This isn't proof it's fine for you.</>
+        : <>Your logs can't say yet whether {short} goes with your symptoms. Keep logging and the picture gets clearer.</>;
+    body = <>
+      <div>{lead}</div>
+      <RateBars name={short} k={best.nExposedFollowed} n={best.nExposed} baseK={best.nOtherFollowed} baseN={best.nOther} />
+      {best.leftOut && (
+        <div className="muted small">
+          Meals with {best.leftOut.map(lower).join(' or ')} are left out of this comparison, because
+          {best.leftOut.length === 1 ? ' it already goes' : ' they already go'} with your {sym(best.symptomClass)}.
+        </div>
+      )}
+      {check.verdict === 'unlikely' && check.classes.length > 1 && (
+        <div className="muted small">Checked against {check.classes.map(c => sym(c.symptomClass)).join(', ')}; the bars show {sym(best.symptomClass)}.</div>
+      )}
+    </>;
+  }
+
+  return (
+    <div className="card">
+      <div className="link-head">
+        <div className="link-title">{title}</div>
+        <span className={`badge ${tone}`}>{badge}</span>
+      </div>
+      {body}
+      {elsewhere}
     </div>
   );
 }

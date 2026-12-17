@@ -32,12 +32,13 @@
 
 import type {
   EatEvent, ReactionEvent, CheckIn, ModelState, Suspect, GroupSummary,
-  RiskAssessment, Product, SymptomClass,
+  RiskAssessment, Product, SymptomClass, GroupCheck, ClassCounts,
 } from '../types';
 import { symptomDef, CLASS_OF, SYMPTOM_CLASSES } from '../types';
 import { GROUP_LABEL } from './triggers';
 import { exposuresForPortion } from './off';
 import { fmtGrams } from './format';
+import { rateDifference, rateRatio } from './stats';
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -54,6 +55,11 @@ export const ENGINE = {
   aliasFrac: 0.1,         // "almost never eaten apart": <= max(1, 10%) of meals apart, both ways
   refDoseQuantile: 0.2,
   doseFloorFrac: 0.5,     // scan escalation needs >= half the reference dose
+  // Checking a sensitivity the user named in advance:
+  checkMinExposed: 5,     // meals containing it before any verdict
+  unlikelyMinExposed: 10, // ...before "probably not the cause"
+  unlikelyMaxDiff: 0.15,  // "probably not": at most 15 points more symptoms after it (95% upper end)...
+  unlikelyMaxRatio: 2,    // ...and at most twice as often
 };
 
 const SEVERITY_WEIGHT: Record<1 | 2 | 3, number> = { 1: 0.6, 2: 1, 3: 1.4 };
@@ -162,6 +168,7 @@ function quantile(sorted: number[], q: number): number {
 
 export function trainModel(
   eatsIn: EatEvent[], reactionsIn: ReactionEvent[], checkins: CheckIn[] = [],
+  checkGroups: string[] = [],
 ): ModelState {
   const eats = [...eatsIn].sort((a, b) => a.timestamp - b.timestamp);
   const reactions = [...reactionsIn].sort((a, b) => a.timestamp - b.timestamp);
@@ -243,9 +250,93 @@ export function trainModel(
     trainedAt: Date.now(), ready, readiness,
     nEats: eats.length, nAnalysed, nReactions: reactions.length,
     nCheckinDays: checkinDays.size, legacyDays, nPermutations: 0,
-    suspects: [], groups,
+    suspects: [], groups, checks: [],
   };
-  if (!ready) return base;
+
+  // --- the user's own suspected sensitivities: counts, then (when ready) a test ---
+  // One family per symptom class, the group tested "in any amount". Meals
+  // with a suspect the engine already found for that class are left out (as
+  // in the step-down), so a food that is merely eaten alongside the real
+  // trigger isn't credited with its symptoms.
+  const analysedIdx: number[] = [];
+  for (let i = 0; i < eats.length; i++) if (analysed[i]) analysedIdx.push(i);
+  const checkGroupsU = [...new Set(checkGroups)];
+  const buildChecks = (excludedBy: Set<number>[], found: Suspect[]) => checkGroupsU.map(g => {
+    const gi = anyFeature.get(g);
+    const classes: ClassCounts[] = [];
+    const fams: ClassFamily[] = [];
+    SYMPTOM_CLASSES.forEach((cls, c) => {
+      // never leave out the checked group itself, or a suspect set it belongs to
+      const own = new Set(found.filter(f => f.symptomClass === cls && f.groups.includes(g)).flatMap(f => f.groups));
+      own.add(g);
+      const ex = [...excludedBy[c]].filter(x => !own.has(features[x].group));
+      const members = ex.length ? analysedIdx.filter(i => !exposed[i].some(x => ex.includes(x))) : analysedIdx;
+      const list = gi === undefined ? [] : members.filter(i => exposed[i].includes(gi));
+      const inList = new Set(list);
+      const other = members.filter(i => !inList.has(i));
+      if (classReactions[c] < ENGINE.minReactions) return;
+      classes.push({
+        symptomClass: cls,
+        nExposed: list.length, nExposedFollowed: list.filter(i => followed[c][i]).length,
+        nOther: other.length, nOtherFollowed: other.filter(i => followed[c][i]).length,
+        ...(ex.length ? { leftOut: [...new Set(ex.map(x => GROUP_LABEL[features[x].group] ?? features[x].group))] } : {}),
+      });
+      if (gi !== undefined && list.length >= ENGINE.minExposed && other.length >= ENGINE.minExposed) {
+        fams.push({ c, members, exposedLists: new Map([[gi, list]]) });
+      }
+    });
+    const n = gi === undefined ? 0 : analysedIdx.filter(i => exposed[i].includes(gi)).length;
+    return { g, n, classes, fams };
+  });
+  const maxZ = (fams: ClassFamily[], credit: Float32Array[]) => {
+    let best = -Infinity, cBest = -1;
+    for (const fam of fams) for (const z of zScores(fam, credit[fam.c]).values()) {
+      if (z > best) { best = z; cBest = fam.c; }
+    }
+    return { z: best, c: cBest };
+  };
+  const finishChecks = (nulls: Float32Array[][] | null, excludedBy: Set<number>[], found: Suspect[]) => {
+    const checkFams = buildChecks(excludedBy, found);
+    // Step-down max test across the user's own list (as for the engine's
+    // suspects): the strongest named group must beat the strongest of all of
+    // them under every day shift, the next one the strongest of the rest, and
+    // so on. Controls the chance of any false "supported" across the list.
+    const obsT = checkFams.map(cf => (nulls && cf.n >= ENGINE.checkMinExposed && cf.fams.length) ? maxZ(cf.fams, obs) : null);
+    const order = obsT.map((t, i) => [t, i] as const).filter((x): x is readonly [{ z: number; c: number }, number] => !!x[0])
+      .sort((a, b) => b[0].z - a[0].z);
+    const nullT = nulls ? nulls.map(nc => checkFams.map(cf => (cf.fams.length ? maxZ(cf.fams, nc).z : -Infinity))) : [];
+    const adjusted = new Map<number, number>();
+    let running = 0;
+    order.forEach(([t, i], j) => {
+      const rest = order.slice(j).map(([, k]) => k);
+      let atLeast = 0;
+      for (const row of nullT) if (Math.max(...rest.map(k => row[k])) >= t.z) atLeast++;
+      running = Math.max(running, (1 + atLeast) / (1 + nullT.length));
+      adjusted.set(i, running);
+    });
+    const raw = obsT.map(t => ({ c: t ? t.c : -1 }));
+    base.checks = checkFams.map((cf, i): GroupCheck => {
+      const label = GROUP_LABEL[cf.g] ?? cf.g;
+      const p = adjusted.get(i);
+      const bestCls = raw[i].c >= 0 ? SYMPTOM_CLASSES[raw[i].c] : undefined;
+      const best = cf.classes.find(x => x.symptomClass === bestCls)
+        ?? [...cf.classes].sort((a, b) =>
+          b.nExposedFollowed / Math.max(1, b.nExposed) - a.nExposedFollowed / Math.max(1, a.nExposed))[0];
+      let verdict: GroupCheck['verdict'];
+      if (!ready) verdict = 'not-ready';
+      else if (p === undefined) verdict = 'too-few';
+      else if (p <= ENGINE.alpha && best
+        && best.nExposedFollowed / best.nExposed > best.nOtherFollowed / Math.max(1, best.nOther)) verdict = 'supported';
+      else if (cf.classes.length > 0 && cf.classes.every(x => x.nExposed >= ENGINE.unlikelyMinExposed &&
+        rateDifference(x.nExposedFollowed, x.nExposed, x.nOtherFollowed, x.nOther).hi < ENGINE.unlikelyMaxDiff
+        && rateRatio(x.nExposedFollowed, x.nExposed, x.nOtherFollowed, x.nOther).hi < ENGINE.unlikelyMaxRatio)) verdict = 'unlikely';
+      else verdict = 'unclear';
+      return { group: cf.g, label, nExposed: cf.n, verdict, pValue: p, best, classes: cf.classes };
+    });
+  };
+
+  const noneExcluded = Array.from({ length: NC }, () => new Set<number>());
+  if (!ready) { finishChecks(null, noneExcluded, []); return base; }
 
   // --- permutation shifts (whole days, circular) ---
   const nShifts = Math.min(nDays - 1, ENGINE.maxPermutations);
@@ -334,12 +425,15 @@ export function trainModel(
       nExposed: exp.length,
       nExposedFollowed: exp.filter(i => fl[i]).length,
       rateOther: other.length ? other.filter(i => fl[i]).length / other.length : 0,
+      nOther: other.length,
+      nOtherFollowed: other.filter(i => fl[i]).length,
       refDoseGrams,
     });
     for (const g of setGroups) excluded[fam.c].add(g);
   }
 
   base.suspects = suspects;
+  finishChecks(nullCredits, excluded, suspects);
   return base;
 }
 

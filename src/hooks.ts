@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { db } from './db';
 import { trainModel } from './lib/inference';
 import type { ModelState, EatEvent, ReactionEvent, CheckIn } from './types';
+import { ALLERGIES_KEY, ALLERGY_SETUP_KEY, parseAllergies, suspectedGroups, type KnownAllergy } from './lib/allergies';
 
 export function useEats() {
   return useLiveQuery(() => db.eats.orderBy('timestamp').reverse().toArray(), []) ?? undefined;
@@ -13,6 +14,15 @@ export function useReactions() {
 
 export function useCheckins() {
   return useLiveQuery(() => db.checkins.toArray(), []) ?? undefined;
+}
+
+/** The user's known allergies (undefined while loading). */
+export function useKnownAllergies(): KnownAllergy[] | undefined {
+  return useLiveQuery(async () => parseAllergies((await db.meta.get(ALLERGIES_KEY))?.value), []);
+}
+/** Whether the first-run allergy question has been answered (undefined while loading). */
+export function useAllergySetupDone(): boolean | undefined {
+  return useLiveQuery(async () => !!(await db.meta.get(ALLERGY_SETUP_KEY)), []);
 }
 
 let worker: Worker | null | undefined;
@@ -28,19 +38,19 @@ function getWorker(): Worker | null {
 }
 
 let nextId = 1;
-function train(eats: EatEvent[], reactions: ReactionEvent[], checkins: CheckIn[]): Promise<ModelState> {
+function train(eats: EatEvent[], reactions: ReactionEvent[], checkins: CheckIn[], checkGroups: string[]): Promise<ModelState> {
   const w = getWorker();
-  if (!w) return Promise.resolve(trainModel(eats, reactions, checkins));
+  if (!w) return Promise.resolve(trainModel(eats, reactions, checkins, checkGroups));
   const id = nextId++;
   return new Promise((resolve) => {
     const onMsg = (ev: MessageEvent<{ id: number; model?: ModelState; error?: string }>) => {
       if (ev.data.id !== id) return;
       w.removeEventListener('message', onMsg);
       // if the worker failed, fall back to training here
-      resolve(ev.data.model ?? trainModel(eats, reactions, checkins));
+      resolve(ev.data.model ?? trainModel(eats, reactions, checkins, checkGroups));
     };
     w.addEventListener('message', onMsg);
-    w.postMessage({ id, eats, reactions, checkins });
+    w.postMessage({ id, eats, reactions, checkins, checkGroups });
   });
 }
 
@@ -49,17 +59,20 @@ export function useModel(): ModelState | undefined {
   const eats = useEats();
   const reactions = useReactions();
   const checkins = useCheckins();
+  const allergies = useKnownAllergies();
+  const checkKey = allergies ? suspectedGroups(allergies).sort().join(',') : undefined;
   const [model, setModel] = useState<ModelState | undefined>();
   const gen = useRef(0);
   useEffect(() => {
-    if (!eats || !reactions || !checkins) return;
+    if (!eats || !reactions || !checkins || checkKey === undefined) return;
     const mine = ++gen.current;
     // short debounce: a quick run of edits retrains once
     const t = setTimeout(() => {
-      train(eats, reactions, checkins).then(m => { if (gen.current === mine) setModel(m); });
+      train(eats, reactions, checkins, checkKey ? checkKey.split(',') : [])
+        .then(m => { if (gen.current === mine) setModel(m); });
     }, 150);
     return () => clearTimeout(t);
-  }, [eats, reactions, checkins]);
+  }, [eats, reactions, checkins, checkKey]);
   return model;
 }
 
