@@ -76,7 +76,13 @@ export interface CheckIn {
   day: string;               // local calendar day, YYYY-MM-DD (primary key)
   status: 'none' | 'some';   // 'some' = had symptoms (logged separately)
   at: number;                // when the check-in was recorded
+  // Other things that day that can bring on symptoms. A day marked 'illness'
+  // is left out; the others are compared like for like.
+  causes?: OtherCause[];
 }
+
+export type OtherCause = 'poor_sleep' | 'alcohol' | 'pain_reliever' | 'hard_exercise' | 'illness';
+export const OTHER_CAUSES: OtherCause[] = ['poor_sleep', 'alcohol', 'pain_reliever', 'hard_exercise', 'illness'];
 
 export type SymptomKey =
   | 'bloating' | 'gas' | 'stomach_pain' | 'nausea' | 'reflux'

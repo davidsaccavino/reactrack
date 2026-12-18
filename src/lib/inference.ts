@@ -42,7 +42,7 @@ import type {
   EatEvent, ReactionEvent, CheckIn, ModelState, Suspect, GroupSummary,
   RiskAssessment, Product, SymptomClass, GroupCheck, ClassCounts, TestSuggestion, SymptomKey, Timing,
 } from '../types';
-import { symptomDef, CLASS_OF, SYMPTOM_CLASSES } from '../types';
+import { symptomDef, CLASS_OF, SYMPTOM_CLASSES, OTHER_CAUSES } from '../types';
 import { GROUP_LABEL } from './triggers';
 import { exposuresForPortion } from './off';
 import { fmtGrams } from './format';
@@ -266,13 +266,17 @@ function trainCore(
   // together share one outcome, and counting them one by one would spread
   // each symptom over everything on the plate.
   const eats = toSittings(foods);
-  const reactions = [...reactionsIn].sort((a, b) => a.timestamp - b.timestamp);
+  // Days the person marked as ill (a stomach bug, a cold) are left out:
+  // their symptoms and meals say nothing about food.
+  const causesOn = new Map(checkins.filter(c => c.causes?.length).map(c => [c.day, c.causes!] as const));
+  const illDay = (d: string) => !!causesOn.get(d)?.includes('illness');
+  const reactions = [...reactionsIn].filter(r => !illDay(dayKey(r.timestamp))).sort((a, b) => a.timestamp - b.timestamp);
   const times = Float64Array.from(eats.map(e => e.timestamp));
 
   // --- observed days ---
   const checkinDays = new Set(checkins.map(c => c.day));
   const firstCheckin = checkins.length ? [...checkinDays].sort()[0] : undefined;
-  const observedDay = (d: string) => firstCheckin === undefined || d < firstCheckin || checkinDays.has(d);
+  const observedDay = (d: string) => !illDay(d) && (firstCheckin === undefined || d < firstCheckin || checkinDays.has(d));
   const isObserved = (t: number) =>
     observedDay(dayKey(t)) && observedDay(dayKey(t + ENGINE.coverageHours * HOUR));
   const analysed = Uint8Array.from(eats.map(e => (!e.unscanned && isObserved(e.timestamp) ? 1 : 0)));
@@ -339,15 +343,22 @@ function trainCore(
   // with the trigger is judged by the trigger meals with and without it, and
   // those meals aren't thrown away.
   const timeBin = Uint8Array.from(eats.map(e => Math.floor(new Date(e.timestamp).getHours() / 3)));
+  // Other causes the person marked for the day (poor sleep, alcohol, pain
+  // relievers, hard exercise): meals on such days are compared with each other.
+  const causeIdx = (OTHER_CAUSES.filter(c => c !== 'illness'));
+  const causesOf = eats.map(e => (causesOn.get(dayKey(e.timestamp)) ?? []).filter(c => c !== 'illness').map(c => causeIdx.indexOf(c)));
+  const anyCauses = causesOf.some(c => c.length);
+  const baseBin = anyCauses ? Uint8Array.from(timeBin, (b, i) => b + (causesOf[i].length ? 8 : 0)) : timeBin;
+  const nBase = anyCauses ? 16 : 8;
   const adjust: Adjustment[] = [];
   const stratify = (c: number, skip: Set<string>) => {
     const lv = adjust.filter(a => a.c === c && !a.groups.some(g => skip.has(g))).map(a => a.level);
-    if (!lv.length) return { stratum: timeBin, nStrata: 8 };
+    if (!lv.length) return { stratum: baseBin, nStrata: nBase };
     const stratum = new Uint8Array(eats.length);
-    let nStrata = 8;
+    let nStrata = nBase;
     const codes = new Map<string, number>();
     for (let i = 0; i < eats.length; i++) {
-      let key = String(timeBin[i]);
+      let key = String(baseBin[i]);
       for (const l of lv) key += l[i];
       let code = codes.get(key);
       if (code === undefined) codes.set(key, (code = codes.size));
@@ -695,7 +706,9 @@ function trainCore(
     });
     if (!cols.length) return;
     const feats = rows.map(i => exposed[i].filter(f => col[f] >= 0).map(f => col[f]));
-    const covs = rows.map(i => (timeBin[i] ? [timeBin[i] - 1] : []));
+    // covariates: time of day (7 columns after the first block), then each other cause marked for the day
+    const NT = 7;
+    const covs = rows.map(i => [...(timeBin[i] ? [timeBin[i] - 1] : []), ...causesOf[i].map(k => NT + k)]);
     const foodNames = [...new Set(cols.map(f => features[f].group))];
     const groupOf = Int32Array.from(cols, f => foodNames.indexOf(features[f].group));
     SYMPTOM_CLASSES.forEach((cls, c) => {
@@ -714,14 +727,16 @@ function trainCore(
         if (rr.length) cands.push({ rows: Int32Array.from(rr), k: Float64Array.from(kk) });
       }
       if (!cands.length) return;
-      const fit = fitBayes({ y, feats, covs, nFeat: cols.length, nCov: 7,
+      const nCov = NT + causeIdx.length;
+      const fit = fitBayes({ y, feats, covs, nFeat: cols.length, nCov,
         priorInclusion: Math.min(0.5, BAYES_PRIOR_FOODS / foodNames.length), groupOf, cands }, 1 + c);
-      const q = 8; // intercept + 7 time-of-day columns
+      const q = 1 + nCov; // intercept + covariates
       // Chance a set of groups is involved: in the model, with its features
       // together raising the odds of symptoms after its meals on average (a
       // food can be in with a smaller amount lowering and a larger raising them).
       const sig = (x: number) => 1 / (1 + Math.exp(-x));
-      const timeEff = (smp: Float32Array, r: number) => (covs[r].length ? smp[1 + covs[r][0]] : 0);
+      // time of day only: chances are for an ordinary day, with none of the other causes
+      const timeEff = (smp: Float32Array, r: number) => (covs[r].length && covs[r][0] < NT ? smp[1 + covs[r][0]] : 0);
       const judge = (names: string[]) => {
         const mine = new Set(cols.map((f, j) => (names.includes(features[f].group) ? j : -1)).filter(j => j >= 0));
         const its: { r: number; fs: number[] }[] = [];
