@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { db, noteUserWrite } from '../db';
 import type { EatEvent, Product } from '../types';
-import { fmtTime, saveNutrition, useNutrition, useNutritionDays } from '../hooks';
+import { fmtTime, foodAmountText, saveNutrition, useNutrition, useNutritionDays } from '../hooks';
 import {
   fmtKcal, fmtMacro, labelLooksOff, macroShares, mealNutrients, quickAddNutrients,
   type DayTotals, type NutritionSettings,
@@ -119,7 +119,7 @@ function DiaryRow({ e, product }: { e: EatEvent; product?: Product }) {
         <div>{e.productName}</div>
         <div className="muted small">
           {fmtTime(e.timestamp)}
-          {e.nutrition ? ' · quick add' : !e.unscanned && !e.quick && e.portionGrams > 0 ? ` · ${Math.round(e.portionGrams)} g` : ''}
+          {e.food ? ` · ${foodAmountText(e)}` : e.nutrition ? ' · quick add' : !e.unscanned && !e.quick && e.portionGrams > 0 ? ` · ${Math.round(e.portionGrams)} g` : ''}
           {n && (n.protein !== undefined || n.fat !== undefined || n.carbs !== undefined)
             ? ` · P ${fmtMacro(n.protein ?? 0)} · F ${fmtMacro(n.fat ?? 0)} · C ${fmtMacro(n.carbs ?? 0)}` : ''}
         </div>

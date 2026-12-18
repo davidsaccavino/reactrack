@@ -139,7 +139,7 @@ export function AboutCard() {
   const wipe = async () => {
     if (!confirm('Delete ALL local data? Export first if you want a backup.')) return;
     await Promise.all([db.products.clear(), db.eats.clear(), db.reactions.clear(), db.checkins.clear(),
-      db.meta.delete('knownAllergies')]);
+      db.recipes.clear(), db.meta.delete('knownAllergies')]);
     setMsg(isNative
       ? 'All data deleted from the app. Automatic backup files in the ReacTrack folder stay until you delete them there.'
       : 'All data deleted.');
@@ -148,7 +148,8 @@ export function AboutCard() {
     <div className="card">
       <p className="muted small">
         Trained entirely on-device from your own logs; nothing is uploaded anywhere.
-        Product data comes from Open Food Facts. Ingredient amounts are estimated
+        Product data comes from Open Food Facts. Generic foods and their nutrients
+        come from USDA FoodData Central (public domain). Ingredient amounts are estimated
         from label order with anchor ingredients (salt, leavening, preservatives)
         as calibration points, so they're rough by design.
       </p>

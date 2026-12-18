@@ -4,6 +4,7 @@ import { db } from './db';
 import { trainModel } from './lib/inference';
 import type { ModelState, EatEvent, ReactionEvent, CheckIn, Product } from './types';
 import { NUTRITION_KEY, dailyTotals, parseNutritionSettings, type DayTotals, type NutritionSettings } from './lib/nutrition';
+import { amountText } from './lib/foods';
 import { ALLERGIES_KEY, ALLERGY_SETUP_KEY, groupName, parseAllergies, suspectedGroups, type KnownAllergy } from './lib/allergies';
 
 export function useEats() {
@@ -114,6 +115,7 @@ export { fmtGrams } from './lib/format';
 
 /** The second line under a meal in lists: its amount, or how it was logged. */
 export function eatDetail(e: EatEvent): string {
+  if (e.food) return foodAmountText(e);
   if (e.quick) {
     const names = Object.keys(e.exposures).map(g => groupName(g).toLowerCase());
     return `quick log${names.length ? `: ${names.join(', ')}` : ''}${e.absent?.length ? ', nothing else on the list' : ''}`;
@@ -121,6 +123,13 @@ export function eatDetail(e: EatEvent): string {
   if (e.unscanned && e.nutrition) return `quick add, ${Math.round(e.nutrition.kcal)} kcal`;
   if (e.unscanned) return 'not scanned';
   return `${Math.round(e.portionGrams)} g`;
+}
+
+/** "1½ cups (360 g)" for a food from the database, "2 servings" for a saved meal. */
+export function foodAmountText(e: EatEvent): string {
+  if (!e.food) return '';
+  const a = amountText(e.food.amount, e.food.unit);
+  return e.food.unit === 'g' || !(e.portionGrams > 0) ? a : `${a} (${Math.round(e.portionGrams)} g)`;
 }
 
 /** datetime-local <-> epoch ms helpers (local time) */

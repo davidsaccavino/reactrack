@@ -67,6 +67,43 @@ export interface EatEvent {
   // product behind it. Stored with unscanned: true, so the trigger engine
   // treats it like any other unscanned meal; it only feeds nutrition totals.
   nutrition?: MealNutrients;
+  // A food picked from the bundled USDA list, or one of the person's saved
+  // meals, logged by amount. Until the engine reads database meals with
+  // their grams, it is stored like a quick log (quick: true, a nominal 1 g
+  // per group it contains, so it counts for those groups and never against
+  // any), with its calories and macros in nutrition.
+  food?: FoodRef;
+}
+
+/** Where a meal logged from the food search came from, and how much was eaten. */
+export interface FoodRef {
+  source: 'usda' | 'recipe';
+  id: string;                 // USDA FoodData Central id, or the saved meal's id
+  amount: number;             // how many of `unit`
+  unit: string;               // the measure picked: "cup, chopped", "g", "serving"
+  // Share of the food's mass in each trigger group (0-1), as mapped when it
+  // was logged, so a later change to the bundled file doesn't rewrite old meals.
+  groups: Record<string, number>;
+}
+
+/** A saved meal or recipe: several foods with amounts, logged in one tap. */
+export interface Recipe {
+  id?: number;
+  name: string;
+  servings: number;           // the foods below make this many servings
+  items: RecipeItem[];
+  createdAt: number;
+  lastUsedAt?: number;
+}
+
+export interface RecipeItem {
+  name: string;
+  grams: number;
+  amount: number;
+  unit: string;
+  foodId: string;             // USDA FoodData Central id
+  nutrition: MealNutrients;   // for these grams
+  groups: Record<string, number>;
 }
 
 /** One meal's calories (kcal) and macros (grams). Macros are optional. */
