@@ -1,5 +1,5 @@
 // Daily end-of-day check-in reminder for the native app, as local
-// notifications (nothing leaves the device). Tapping one opens the Log tab,
+// notifications (nothing leaves the device). Tapping one closes any open panel and shows the home screen,
 // where the check-in card is.
 
 import { LocalNotifications } from '@capacitor/local-notifications';
