@@ -106,11 +106,16 @@ export function CompareDots({ label, k, n, tone }: { label: string; k: number; n
 }
 
 /** Link strength as 1 to 3 filled bars. */
-export function Pips({ level, label }: { level: 1 | 2 | 3; label: string }) {
+/** "Link strength" with rising bars, like a signal meter, and the word under it. */
+export function StrengthScale({ level, word }: { level: 1 | 2 | 3; word: string }) {
   return (
-    <span className="pips" role="img" aria-label={label} title={label}>
-      {[1, 2, 3].map(i => <i key={i} className={i <= level ? 'on' : ''} />)}
-    </span>
+    <div className="strength" role="img" aria-label={`Link strength: ${word}, ${level} of 3`}>
+      <span className="strength-k">Link strength</span>
+      <span className="strength-bars" aria-hidden="true">
+        {[1, 2, 3].map(i => <i key={i} className={i <= level ? 'on' : ''} style={{ height: 6 + i * 5 }} />)}
+      </span>
+      <span className="strength-v">{word}</span>
+    </div>
   );
 }
 

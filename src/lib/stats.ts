@@ -68,6 +68,34 @@ export function strengthOf(ratio: Range, pValue?: number): Strength {
   if (ratio.lo >= 1.5) return 'likely';
   return 'possible';
 }
-export const STRENGTH_LABEL: Record<Strength, string> = {
-  strong: 'Strong link', likely: 'Likely link', possible: 'Possible link',
+/** One word for the strength scale ("Link strength: Medium"). */
+export const STRENGTH_WORD: Record<Strength, string> = {
+  strong: 'Strong', likely: 'Medium', possible: 'Weak',
 };
+export const STRENGTH_LABEL: Record<Strength, string> = {
+  strong: 'Strong link', likely: 'Medium link', possible: 'Weak link',
+};
+/** What each strength means, judged from the cautious (low) end of the range. */
+export const STRENGTH_MEANS: Record<Strength, string> = {
+  possible: 'symptoms follow it more often than chance would explain, though maybe only a little more often',
+  likely: 'symptoms follow it at least about 1.5 times as often as after your other meals',
+  strong: 'symptoms follow it at least about 3 times as often (or 2 times, with very little chance it is luck)',
+};
+export const STRENGTH_LEVEL: Record<Strength, 1 | 2 | 3> = { possible: 1, likely: 2, strong: 3 };
+
+interface LinkCounts { nExposedFollowed: number; nExposed: number; nOtherFollowed: number; nOther: number; pValue?: number }
+const finite = (x: number) => (Number.isFinite(x) ? x : 0);
+
+/**
+ * Links strongest first: by strength, then by the cautious end of the range,
+ * then by the middle estimate. Home's "strongest link", the Results list and
+ * the doctor report all use this order, so they agree.
+ */
+export function rankLinks<T extends LinkCounts>(links: readonly T[]): T[] {
+  const keyed = links.map(l => {
+    const r = rateRatio(l.nExposedFollowed, l.nExposed, l.nOtherFollowed, l.nOther);
+    return { l, level: STRENGTH_LEVEL[strengthOf(r, l.pValue)], lo: finite(r.lo), est: finite(r.est) };
+  });
+  keyed.sort((a, b) => b.level - a.level || b.lo - a.lo || b.est - a.est);
+  return keyed.map(k => k.l);
+}

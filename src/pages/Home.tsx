@@ -8,7 +8,7 @@ import type { KnownAllergy } from '../lib/allergies';
 import { checkinStreak, localDay, weekGrid } from '../lib/vizData';
 import { celebrate } from '../lib/feel';
 import { checkInDay } from '../lib/checkin';
-import { fmtTimes, rateRatio } from '../lib/stats';
+import { fmtTimes, rankLinks, rateRatio } from '../lib/stats';
 import Icon, { type IconName } from '../components/Icon';
 import { DayClock, FoodBubbles, WeekStrip } from '../components/viz';
 import Topic from '../components/Topic';
@@ -111,9 +111,8 @@ export function HomePage({ model, allergies, banner, onJump, onLogSymptom, onLog
 }) {
   const d = useData(model, allergies);
   if (!d) return null;
-  // the link with the biggest "times as often"
-  const ranked = (model?.suspects ?? []).map(s => ({ s, r: rateRatio(s.nExposedFollowed, s.nExposed, s.nOtherFollowed, s.nOther) }))
-    .sort((a, b) => (Number.isFinite(b.r.est) ? b.r.est : 0) - (Number.isFinite(a.r.est) ? a.r.est : 0));
+  // the strongest link, in the same order as Results
+  const ranked = rankLinks(model?.suspects ?? []).map(s => ({ s, r: rateRatio(s.nExposedFollowed, s.nExposed, s.nOtherFollowed, s.nOther) }));
   const top = ranked[0]?.s;
   const topRatio = ranked[0]?.r;
   const r = model?.readiness;

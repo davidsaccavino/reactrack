@@ -5,7 +5,7 @@ import { trainModel, scoreProduct, dayKey, ENGINE } from '../src/lib/inference';
 import { estimateMassFractions } from '../src/lib/massEstimate';
 import type { EatEvent, ReactionEvent, CheckIn, Product } from '../src/types';
 import { mulberry } from './sim/simulate';
-import { wilson, rateRatio, rateDifference, strengthOf } from '../src/lib/stats';
+import { wilson, rateRatio, rateDifference, strengthOf, rankLinks } from '../src/lib/stats';
 import { checkProductAllergies, fromFreeText, parseAllergies, type KnownAllergy } from '../src/lib/allergies';
 import { parseIngredientText, traceGroups } from '../src/lib/off';
 import { scanSummary } from '../src/lib/scanSummary';
@@ -132,6 +132,10 @@ const model = trainModel(planted.eats, planted.reactions);
   check('difference range contains the estimate', d.lo < d.est && d.est < d.hi && d.lo > 0, `${d.lo.toFixed(3)}..${d.hi.toFixed(3)}`);
   check('strength from the low end of the range', strengthOf({ est: 5, lo: 3.2, hi: 8 }) === 'strong'
     && strengthOf({ est: 2.5, lo: 1.7, hi: 3.6 }) === 'likely' && strengthOf({ est: 1.8, lo: 1.1, hi: 3 }) === 'possible');
+  const link = (id: string, k1: number, n1: number, k2: number, n2: number) =>
+    ({ id, nExposedFollowed: k1, nExposed: n1, nOtherFollowed: k2, nOther: n2, pValue: 0.04 });
+  const order = rankLinks([link('weak', 151, 230, 226, 541), link('strong', 60, 80, 40, 400), link('medium', 48, 112, 80, 400)]).map(l => l.id);
+  check('links ranked strongest first', order.join(',') === 'strong,medium,weak', order.join(','));
 }
 
 // ---------- plain-language counts on suspects ----------
