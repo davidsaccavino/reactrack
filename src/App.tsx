@@ -1,3 +1,6 @@
+import { POOLED_SHARING, syncSharing } from './lib/pooled/sharing';
+import { metaStore } from './lib/pooled/metaStore';
+import { APP_VERSION } from './lib/appInfo';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, ensureMappingCurrent, setMeta } from './db';
@@ -46,6 +49,11 @@ export default function App() {
   useBarHeights(topRef, dockRef);
   // Re-derive stored products and meals if the ingredient mapping changed.
   useEffect(() => { ensureMappingCurrent().catch(e => console.error('remap failed', e)); }, []);
+  // Opt-in pooled sharing: pending delete requests and the weekly summary (does nothing unless offered and opted in).
+  useEffect(() => {
+    if (!POOLED_SHARING.offered || !model?.ready) return;
+    syncSharing(model, metaStore, APP_VERSION).catch(() => {});
+  }, [model]);
   // Native app: tapping a check-in reminder goes home, where the check-in is.
   // Its buttons open the symptom or meal sheet, or confirm the day at once.
   const closeRef = useRef(close);

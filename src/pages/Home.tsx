@@ -19,6 +19,8 @@ import ResultsSection, { AllergiesSection, CLASS_ICON, DoctorReportCard } from '
 import LogsList from './LogsList';
 import { ChancesCard, GuidedTestsCard, TimingCard } from './AccuracyCards';
 import { AboutCard, BackupCard, LookCard, ReminderCard } from './AppCards';
+import { SharingCard } from './SharingCard';
+import { POOLED_SHARING, SHARING_KEY, parseSharing } from '../lib/pooled/sharing';
 import { isNative } from '../lib/platform';
 import { DEFAULT_REMINDER, parseReminder } from '../lib/reminderSchedule';
 import { GLASS_KEY, parseGlassMode, type GlassMode } from '../lib/glass';
@@ -287,9 +289,15 @@ export function DataPage({ model, allergies }: { model?: ModelState; allergies?:
       <Topic id="nutrition" icon="pie" title="Calories and macros" summary={<NutritionSummary />}><NutritionSettingsCard /></Topic>
       {isNative && <Topic id="reminder" icon="bell" title="Check-in reminder" defaultOpen summary={s.reminder}><ReminderCard /></Topic>}
       <Topic id="look" icon="eye" title="Look" defaultOpen summary={s.look}><LookCard /></Topic>
+      {POOLED_SHARING.offered && <Topic id="sharing" icon="shield" title="Sharing to improve results" summary={<SharingSummary />}><SharingCard model={model} /></Topic>}
       <Topic id="about" icon="info" title="About and your data" summary={s.about}><AboutCard /></Topic>
     </div>
   );
+}
+
+function SharingSummary() {
+  const st = parseSharing(useLiveQuery(() => db.meta.get(SHARING_KEY), [])?.value);
+  return <>{st.optedIn ? 'On, weekly summaries' : 'Off'}</>;
 }
 
 /** The food diary's header line: today's calories. */

@@ -26,7 +26,8 @@ export interface BayesInput {
   covs: number[][];           // per row: covariates it has (indices 0..nCov-1, value 1); the intercept is added
   nFeat: number;
   nCov: number;
-  priorInclusion: number;     // prior chance that any one food is in
+  priorInclusion: number | ArrayLike<number>; // prior chance that a food is in: one for all, or one per food (pooled priors)
+  slabSd?: ArrayLike<number>; // per feature: spread of its effect when in (default BAYES.slabSd)
   groupOf?: Int32Array;       // per feature: the food it belongs to (features of one food share one prior chance)
   weight?: number;            // likelihood weight per row (below 1 when rows share symptoms)
   // When given, y is not fixed: each symptom is put down to one of the meals
@@ -39,6 +40,10 @@ export interface BayesInput {
 
 export interface BayesFit {
   pip: Float64Array;          // per feature: share of kept samples with it in
+  // per food (groupOf): chance it is in, averaged over sweeps from each feature's
+  // in-or-out probability given the rest (Rao-Blackwellized), so it can be far
+  // smaller than one sample in hundreds
+  foodPip: Float64Array;
   // kept samples: coefficients for [intercept, covariates..., features...]
   samples: Float32Array[];
   inSample: Uint8Array[];     // per kept sample: which features were in
@@ -181,7 +186,7 @@ export function fitBayes(input: BayesInput, seed = 1): BayesFit {
   const priorPrec = new Float64Array(P);
   priorPrec[0] = 1 / BAYES.interceptSd ** 2;
   for (let c = 1; c < q; c++) priorPrec[c] = 1 / BAYES.covSd ** 2;
-  for (let c = q; c < P; c++) priorPrec[c] = 1 / BAYES.slabSd ** 2;
+  for (let c = q; c < P; c++) priorPrec[c] = 1 / (input.slabSd?.[c - q] ?? BAYES.slabSd) ** 2;
 
   // Prior on foods, not features: a food is in with the prior chance, and a
   // food that is in has each of its features (any amount, larger amounts) in
@@ -192,9 +197,10 @@ export function fitBayes(input: BayesInput, seed = 1): BayesFit {
   const nGroups = Math.max(0, ...groupOf) + 1;
   const members: number[][] = Array.from({ length: nGroups }, () => []);
   groupOf.forEach((g, f) => members[g].push(f));
-  const pi = input.priorInclusion, rho = BAYES.featureGivenFood;
-  const logOddsAlone = members.map(m => {
-    const k = m.length;
+  const piIn = input.priorInclusion, rho = BAYES.featureGivenFood;
+  const piOf = (g: number) => (typeof piIn === 'number' ? piIn : piIn[g]);
+  const logOddsAlone = members.map((m, g) => {
+    const k = m.length, pi = piOf(g);
     const z = 1 - (1 - rho) ** k;
     return Math.log((pi * rho * (1 - rho) ** (k - 1)) / z) - Math.log(1 - pi);
   });
@@ -211,7 +217,7 @@ export function fitBayes(input: BayesInput, seed = 1): BayesFit {
   };
   // log prior of the whole in/out pattern of one food (for swap moves)
   const logPriorGroup = (g: number) => {
-    const m = members[g], k = m.length;
+    const m = members[g], k = m.length, pi = piOf(g);
     let s = 0; for (const f of m) s += gamma_[f];
     if (!s) return Math.log(1 - pi);
     return Math.log(pi) + s * Math.log(rho) + (k - s) * Math.log(1 - rho) - Math.log(1 - (1 - rho) ** k);
@@ -289,6 +295,8 @@ export function fitBayes(input: BayesInput, seed = 1): BayesFit {
   const keepIn: Uint8Array[] = [];
   const pipSum = new Float64Array(nFeat);
   const order = Array.from({ length: nFeat }, (_, j) => j);
+  const condP = new Float64Array(nFeat);
+  const foodSum = new Float64Array(nGroups);
   const sigmoid = (lo: number) => (lo > 30 ? 1 : lo < -30 ? 0 : 1 / (1 + Math.exp(-lo)));
 
   for (let sweep = 0; sweep < BAYES.sweeps; sweep++) {
@@ -316,7 +324,8 @@ export function fitBayes(input: BayesInput, seed = 1): BayesFit {
       if (wasIn) fc = factor(activeCols(f));
       else fc = base ?? (base = factor(activeCols()));
       const lo = gain(fc, q + f) + priorLogOdds(f);
-      const now = rnd() < sigmoid(lo) ? 1 : 0;
+      condP[f] = sigmoid(lo);
+      const now = rnd() < condP[f] ? 1 : 0;
       if (now !== wasIn) { gamma_[f] = now; base = null; }
     }
     // 3b. swap a feature for one that mostly comes with it
@@ -344,6 +353,7 @@ export function fitBayes(input: BayesInput, seed = 1): BayesFit {
 
     if (sweep >= BAYES.burn) {
       for (let f = 0; f < nFeat; f++) pipSum[f] += gamma_[f];
+      for (let g = 0; g < nGroups; g++) { let out = 1; for (const f of members[g]) out *= 1 - condP[f]; foodSum[g] += 1 - out; }
       if ((sweep - BAYES.burn) % BAYES.thin === 0) {
         keep.push(Float32Array.from(theta));
         keepIn.push(Uint8Array.from(gamma_));
@@ -351,5 +361,5 @@ export function fitBayes(input: BayesInput, seed = 1): BayesFit {
     }
   }
   const kept = BAYES.sweeps - BAYES.burn;
-  return { pip: pipSum.map(s => s / kept), samples: keep, inSample: keepIn };
+  return { pip: pipSum.map(s => s / kept), foodPip: foodSum.map(s => s / kept), samples: keep, inSample: keepIn };
 }

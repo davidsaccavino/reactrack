@@ -16,6 +16,8 @@ export interface Threshold {
   above: number;      // ...and from it on
   nBelow: number;
   nAbove: number;
+  // the person's own estimate and range, when a pooled starting guess changed them
+  own?: { grams: number; lo: number; hi: number };
 }
 
 export interface DosePoint { amount: number; followed: boolean }
@@ -66,7 +68,17 @@ function bestCut(amounts: number[], fl: ArrayLike<number>, minSide: number): { a
 
 const between = (a: number[], at: number) => Math.sqrt(a[at - 1] * a[at]);
 
-export function findThreshold(points: DosePoint[], usual: number, opts = THRESHOLD): Threshold | undefined {
+/**
+ * A pooled starting guess for the amount (see pooled/priors.ts): mean and
+ * spread between people of log grams. It never changes whether an amount is
+ * shown at all on its own; the permutation check on the person's own meals
+ * still decides that. It picks where in the gap between the meals under and
+ * over the cut the amount sits, and narrows the likely range by combining it
+ * with the person's own (the narrower of the two counts for more).
+ */
+export interface AmountPrior { mu: number; tau: number }
+
+export function findThreshold(points: DosePoint[], usual: number, opts = THRESHOLD, prior?: AmountPrior): Threshold | undefined {
   const pts = points.filter(p => p.amount > 0 && Number.isFinite(p.amount)).sort((a, b) => a.amount - b.amount);
   if (pts.length < opts.minMeals) return undefined;
   const amounts = pts.map(p => p.amount);
@@ -105,8 +117,19 @@ export function findThreshold(points: DosePoint[], usual: number, opts = THRESHO
   if (ests.length < opts.nBoot / 2) return undefined;
   ests.sort((a, b) => a - b);
   const q = (p: number) => ests[Math.min(ests.length - 1, Math.floor(p * ests.length))];
-  const grams = between(amounts, cut.at);
-  const lo = Math.min(q(0.05), grams), hi = Math.max(q(0.95), grams);
+  let grams = between(amounts, cut.at);
+  let lo = Math.min(q(0.05), grams), hi = Math.max(q(0.95), grams);
+  let own: Threshold['own'];
+  if (prior && Number.isFinite(prior.mu) && prior.tau > 0) {
+    own = { grams, lo, hi };
+    const upTo = amounts[cut.at - 1], from = amounts[cut.at];
+    const ownL = Math.log(grams), sOwn = Math.max(1e-3, (Math.log(hi) - Math.log(lo)) / (2 * 1.645));
+    const prec = 1 / sOwn ** 2 + 1 / prior.tau ** 2;
+    const m = (ownL / sOwn ** 2 + prior.mu / prior.tau ** 2) / prec, sd = 1 / Math.sqrt(prec);
+    grams = Math.min(from, Math.max(upTo, Math.exp(prior.mu)));
+    lo = Math.min(Math.exp(m - 1.645 * sd), grams);
+    hi = Math.max(Math.exp(m + 1.645 * sd), grams);
+  }
   if (hi / lo > opts.maxSpread) return undefined;
-  return { grams, lo, hi, upTo: amounts[cut.at - 1], from: amounts[cut.at], below, above, nBelow, nAbove };
+  return { grams, lo, hi, upTo: amounts[cut.at - 1], from: amounts[cut.at], below, above, nBelow, nAbove, ...(own ? { own } : {}) };
 }
