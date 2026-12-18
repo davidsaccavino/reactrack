@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, exportAll, importAll, markExported, parseBundle, setMeta } from '../db';
+import { POOLED_SHARING, optOut } from '../lib/pooled/sharing';
+import { metaStore } from '../lib/pooled/metaStore';
 import { persistState, requestPersistence, type PersistState } from '../lib/storage';
 import { fmtTime, forgetBody } from '../hooks';
 import { isNative, platform } from '../lib/platform';
@@ -139,7 +141,9 @@ export function AboutCard() {
   const wipe = async () => {
     if (!confirm('Delete ALL local data? Export first if you want a backup.')) return;
     await Promise.all([db.products.clear(), db.eats.clear(), db.reactions.clear(), db.checkins.clear(),
-      db.recipes.clear(), db.weights.clear(), db.meta.delete('knownAllergies'), forgetBody()]);
+      db.recipes.clear(), db.weights.clear(), db.meta.delete('knownAllergies'), forgetBody(),
+      // stop any pooled sharing and ask for what was sent to be deleted
+      optOut(metaStore, true)]);
     setMsg(isNative
       ? 'All data deleted from the app. Automatic backup files in the ReacTrack folder stay until you delete them there.'
       : 'All data deleted.');
@@ -147,7 +151,10 @@ export function AboutCard() {
   return (
     <div className="card">
       <p className="muted small">
-        Trained entirely on-device from your own logs; nothing is uploaded anywhere.
+        Trained entirely on-device from your own logs.{' '}
+        {POOLED_SHARING.offered
+          ? 'Nothing is uploaded unless you turn on sharing, and then only a rounded summary of your results.'
+          : 'Nothing is uploaded anywhere.'}
         Product data comes from Open Food Facts. Generic foods and their nutrients
         come from USDA FoodData Central (public domain). Ingredient amounts are estimated
         from label order with anchor ingredients (salt, leavening, preservatives)

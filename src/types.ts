@@ -269,6 +269,7 @@ export interface ModelState {
   checks: GroupCheck[];      // the user's own suspected sensitivities, checked against their logs
   tests: TestSuggestion[];   // ways to separate a suspect from what it's usually eaten with
   timing?: Timing[];         // onset times learned from this person's own logs (used in place of the general ones)
+  onsets?: Onset[];          // this person's own onset times, learned or not (kept on the phone; for the opt-in summary)
   likelihoods?: ClassLikelihoods[]; // per kind of symptom: each food's chance of being involved, all foods at once
 }
 
@@ -282,10 +283,23 @@ export interface FoodChance {
   mealsPerDay: number;       // how often the person eats it
 }
 
+/** What one person's logs say about one food for one kind of symptom, apart from the starting chance. */
+export interface FoodEvidence {
+  group: string;
+  logBF: number;             // log Bayes factor: how much the logs moved the odds that the food is involved
+  prior: number;             // the starting chance the model used
+  meals: number;             // fitted meals that had it
+  effect?: number;           // effect on the log-odds when involved (any amount), mean over samples...
+  effectSd?: number;         // ...and spread
+}
+
 export interface ClassLikelihoods {
   symptomClass: SymptomClass;
   meals: number;             // meals the model was fitted on
   foods: FoodChance[];       // foods with a chance of at least 2%, highest first
+  // Every food the model was fitted on, with what the logs alone say about it
+  // (kept on the phone; a coarsened copy is what an opted-in summary shares).
+  evidence?: FoodEvidence[];
   // The fitted model, for predicting a meal: features (a group in any amount,
   // or in at least minGrams) and posterior samples [base log-odds, effect per feature...].
   posterior?: {
@@ -295,6 +309,14 @@ export interface ClassLikelihoods {
     // of this kind in its usual window (symptoms from other meals and other causes included)
     usual?: number;
   };
+}
+
+/** This person's own onset times for one kind of symptom, in hours, from the
+ * meals of a food found for it, with no pooled starting guess mixed in. */
+export interface Onset {
+  symptomClass: SymptomClass;
+  q10: number; median: number; q90: number;
+  basis: number;             // about how many symptoms it was learned from
 }
 
 /** How long after eating this person's symptoms of one kind start, learned

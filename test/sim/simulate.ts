@@ -65,6 +65,8 @@ export interface Scenario {
   // a meal with the group sets off symptoms once the group's grams over the
   // last `hours`, this meal included, reach `thresh`.
   load?: { group: string; thresh: number; hours: number };
+  // Hours from a trigger meal to the symptom, drawn evenly in [lo, hi] (default 1 to 6).
+  delayH?: [number, number];
 }
 
 export const BASE: Scenario = {
@@ -111,7 +113,8 @@ export function simulate(seed: number, s: Scenario) {
         }
       });
       if (triggered && r() < s.pTrig) {
-        dayReactions.push({ timestamp: ts + (1 + r() * 5) * HOUR, symptom: s.reactSym, severity: 2 });
+        const [dlo, dhi] = s.delayH ?? [1, 6];
+        dayReactions.push({ timestamp: ts + (dlo + r() * (dhi - dlo)) * HOUR, symptom: s.reactSym, severity: 2 });
       }
     }
     if (r() < s.bgPerDay) {

@@ -48,7 +48,7 @@
 //    (and from days before the first tick, as with check-ins).
 
 import type {
-  ClassLikelihoods, FoodChance,
+  ClassLikelihoods, FoodChance, FoodEvidence, Onset,
   EatEvent, ReactionEvent, CheckIn, ModelState, Suspect, GroupSummary,
   RiskAssessment, RiskPrediction, Product, SymptomClass, GroupCheck, ClassCounts, TestSuggestion, SymptomKey, Timing,
 } from '../types';
@@ -58,9 +58,10 @@ import { exposuresForPortion } from './off';
 import { ADDITIVE_GROUPS, roughOf, upgradeFoodMeal } from './foods';
 import { fmtGrams } from './format';
 import { rateDifference, rateRatio, trendZ } from './stats';
-import { fitBayes } from './bayes';
+import { fitBayes, BAYES } from './bayes';
 import { mealFeatures, riskSamples, chanceAfter, spread } from './predict';
 import { findThreshold } from './threshold';
+import { type PooledPriors, activePriors, inclusionOf, slabSdOf, thresholdOf, PRIOR_LIMITS } from './pooled/priors';
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -287,22 +288,25 @@ function quantile(sorted: number[], q: number): number {
  */
 export function trainModel(
   eatsIn: EatEvent[], reactionsIn: ReactionEvent[], checkins: CheckIn[] = [],
-  checkGroups: string[] = [], opts: { likelihoods?: boolean } = {},
+  checkGroups: string[] = [], opts: { likelihoods?: boolean; priors?: PooledPriors | null } = {},
 ): ModelState {
   const withLikelihoods = opts.likelihoods ?? true;
-  const first = trainCore(eatsIn, reactionsIn, checkins, checkGroups);
+  // Pooled starting guesses: the bundled file unless it is simulated; null turns them off.
+  const priors = opts.priors === null ? undefined : opts.priors ?? activePriors();
+  const first = trainCore(eatsIn, reactionsIn, checkins, checkGroups, undefined, priors);
   if (!first.state.ready || !first.state.timing?.length) { if (withLikelihoods) first.addLikelihoods(); return first.state; }
   const windows: Partial<Record<SymptomKey, [number, number]>> = {};
   for (const t of first.state.timing) for (const k of t.symptoms) windows[k] = [t.lo, t.hi];
-  const second = trainCore(eatsIn, reactionsIn, checkins, checkGroups, windows);
+  const second = trainCore(eatsIn, reactionsIn, checkins, checkGroups, windows, priors);
   second.state.timing = first.state.timing;
+  if (first.state.onsets) second.state.onsets = first.state.onsets;
   if (withLikelihoods) second.addLikelihoods();
   return second.state;
 }
 
 function trainCore(
   eatsIn: EatEvent[], reactionsIn: ReactionEvent[], checkins: CheckIn[],
-  checkGroups: string[], windows?: Partial<Record<SymptomKey, [number, number]>>,
+  checkGroups: string[], windows?: Partial<Record<SymptomKey, [number, number]>>, priors?: PooledPriors,
 ): { state: ModelState; addLikelihoods: () => void } {
   const foods = [...eatsIn].sort((a, b) => a.timestamp - b.timestamp).map(upgradeFoodMeal).map(e => {
     // a meal's calories and macros (scanned labels, the food list), for meal patterns
@@ -466,7 +470,12 @@ function trainCore(
   const anyFeature = new Map(features.map((f, fi) => [f, fi] as const).filter(([f]) => f.minGrams === 0)
     .map(([f, fi]) => [f.group, fi]));
 
-  const ra = reactionArrays(reactions, windows);
+  // Starting windows: the person's own when learned, else the pooled ones, else the general ones.
+  // Pooled timing only helps learn a person's own window (learnTiming); it is
+  // not used as the starting window, which did worse than the general windows
+  // on simulated users.
+  const startWindows = windows;
+  const ra = reactionArrays(reactions, startWindows);
   const classReactions = new Array<number>(NC).fill(0);
   for (const c of ra.cls) classReactions[c]++;
 
@@ -797,7 +806,8 @@ function trainCore(
         rising: trendZ(steps) >= ENGINE.doseTrendZ && steps[2].followed / steps[2].meals > steps[0].followed / steps[0].meals,
       };
     }
-    const th = findThreshold(scannedMeals.map(i => ({ amount: amount(i), followed: !!fl[i] })), sus.rateOther);
+    const thPrior = sus.groups.length === 1 ? thresholdOf(priors, sus.groups[0]) : undefined;
+    const th = findThreshold(scannedMeals.map(i => ({ amount: amount(i), followed: !!fl[i] })), sus.rateOther, undefined, thPrior);
     if (th) sus.threshold = th;
   });
 
@@ -808,7 +818,11 @@ function trainCore(
   if (mealKeys.length) base.patterns = patterns;
   finishChecks(nullCredits, excluded, suspects);
   base.tests = suggestTests(foods, foodSuspects, reactions);
-  if (!windows) base.timing = learnTiming(eats, times, reactions, ra, suspects, amt, shifts, t0, span);
+  if (!windows) {
+    const lt = learnTiming(eats, times, reactions, ra, suspects, amt, shifts, t0, span, priors, startWindows);
+    base.timing = lt.timing;
+    if (lt.onsets.length) base.onsets = lt.onsets;
+  }
 
   // All foods at once (see bayes.ts): each food's chance of being involved.
   // Run only on the final pass, as it takes the longest.
@@ -848,8 +862,14 @@ function trainCore(
       }
       if (!cands.length) return;
       const nCov = NT + causeIdx.length;
+      const flat = Math.min(0.5, BAYES_PRIOR_FOODS / foodNames.length);
+      // Pooled chances can raise a food's starting chance but never lower it
+      // below the usual flat start, so a person whose trigger is rare in the
+      // pool is not pushed away from it.
+      const piFood = Float64Array.from(foodNames, g => Math.max(flat, inclusionOf(priors, cls, g) ?? flat));
+      const slab = cols.map(f => slabSdOf(priors, features[f].group) ?? BAYES.slabSd);
       const fit = fitBayes({ y, feats, covs, nFeat: cols.length, nCov,
-        priorInclusion: Math.min(0.5, BAYES_PRIOR_FOODS / foodNames.length), groupOf, cands }, 1 + c);
+        priorInclusion: priors ? piFood : flat, ...(priors ? { slabSd: slab } : {}), groupOf, cands }, 1 + c);
       const q = 1 + nCov; // intercept + covariates
       // Chance a set of groups is involved: in the model, with its features
       // together raising the odds of symptoms after its meals on average (a
@@ -900,7 +920,29 @@ function trainCore(
       const linked = new Set(foods.filter(f => f.p >= 0.2).map(f => f.group));
       const plainRows = rows.filter(i => !exposed[i].some(f => linked.has(features[f].group)));
       const usual = plainRows.length ? plainRows.reduce((a, i) => a + followed[c][i], 0) / plainRows.length : undefined;
-      out.push({ symptomClass: cls, meals: rows.length, foods,
+      // What the logs say about each food, apart from where the model started
+      // (for the opt-in pooled summary, see pooled/summary.ts): the share of
+      // samples with the food in, against the starting chance, as a log Bayes
+      // factor; how many meals had it; and its effect (any amount) when in.
+      const evidence: FoodEvidence[] = foodNames.map((g, gi) => {
+        const js = cols.map((_, j) => j).filter(j => groupOf[j] === gi);
+        const anyJ = js.find(j => features[cols[j]].minGrams === 0) ?? js[0];
+        let inN = 0, eSum = 0, eSq = 0;
+        fit.inSample.forEach((ins, k) => {
+          if (!js.some(j => ins[j])) return;
+          inN++;
+          const e = ins[anyJ] ? fit.samples[k][q + anyJ] : 0;
+          eSum += e; eSq += e * e;
+        });
+        const post = Math.min(1 - 1e-6, Math.max(1e-6, fit.foodPip[gi]));
+        const prior = priors ? piFood[gi] : flat;
+        const logit = (x: number) => Math.log(x / (1 - x));
+        const meals = feats.reduce((a, fs) => a + (fs.some(j => js.includes(j)) ? 1 : 0), 0);
+        const mean = inN ? eSum / inN : 0;
+        return { group: g, logBF: logit(post) - logit(prior), prior, meals,
+          ...(inN >= 5 ? { effect: mean, effectSd: Math.sqrt(Math.max(0, eSq / inN - mean * mean)) } : {}) };
+      });
+      out.push({ symptomClass: cls, meals: rows.length, foods, evidence,
         posterior: { features: keepCols.map(j => ({ group: features[cols[j]].group, minGrams: features[cols[j]].minGrams })), samples,
           ...(usual != null ? { usual: Math.round(usual * 1000) / 1000 } : {}) } });
       for (const s of [...base.suspects, ...(base.patterns ?? [])]) if (s.symptomClass === cls) s.probability = judge(s.groups).p;
@@ -927,8 +969,11 @@ export const BAYES_PRIOR_FOODS = 1;
 function learnTiming(
   eats: EatEvent[], times: Float64Array, reactions: ReactionEvent[], ra: ReactionArrays, suspects: Suspect[],
   amt: (i: number, name: string) => number, shifts: number[], t0: number, span: number,
-): Timing[] {
+  priors?: PooledPriors, startWindows?: Partial<Record<SymptomKey, [number, number]>>,
+): { timing: Timing[]; onsets: Onset[] } {
   const out: Timing[] = [];
+  const onsets: Onset[] = [];
+  const startOf = (k: SymptomKey) => startWindows?.[k] ?? symptomDef(k).windowHours;
   const { bins, minH, maxH } = TIMING;
   const lmin = Math.log(minH), lmax = Math.log(maxH);
   const bin = (h: number) => Math.min(bins - 1, Math.floor(((Math.log(h) - lmin) / (lmax - lmin)) * bins));
@@ -954,29 +999,46 @@ function learnTiming(
     const nullH = new Float64Array(bins);
     for (const sh of shifts) { const h = count(sh); for (let b = 0; b < bins; b++) nullH[b] += h[b] / shifts.length; }
     const excess = Array.from(obsH, (v, b) => Math.max(0, v - nullH[b]));
-    const total = excess.reduce((a, b) => a + b, 0);
-    if (total < TIMING.minExcess) return;
-    const q = (p: number) => {
-      let acc = 0;
-      for (let b = 0; b < bins; b++) {
-        acc += excess[b];
-        if (acc >= p * total) {
-          const frac = excess[b] ? 1 - (acc - p * total) / excess[b] : 0.5;
-          return Math.exp(lmin + ((b + frac) / bins) * (lmax - lmin));
+    const own = excess.reduce((a, b) => a + b, 0);
+    // With a pooled timing for this kind of symptom, it is added as
+    // PRIOR_LIMITS.timingWeight symptoms' worth, and fewer of the person's own
+    // are needed: the pooled shape keeps a few symptoms from setting the window.
+    const pt = priors?.timing[cls];
+    const usePrior = !!pt && pt.shape.length === bins && pt.minH === minH && pt.maxH === maxH;
+    if (own < Math.min(PRIOR_LIMITS.timingMinOwn, TIMING.minExcess)) return;
+    const quantile = (h: number[]) => {
+      const tot = h.reduce((a, b) => a + b, 0);
+      return (p: number) => {
+        let acc = 0;
+        for (let b = 0; b < bins; b++) {
+          acc += h[b];
+          if (acc >= p * tot) {
+            const frac = h[b] ? 1 - (acc - p * tot) / h[b] : 0.5;
+            return Math.exp(lmin + ((b + frac) / bins) * (lmax - lmin));
+          }
         }
-      }
-      return maxH;
+        return maxH;
+      };
     };
+    // the person's own onset, apart from any pooled one (for the opt-in summary)
+    const qOwn = quantile(excess);
+    onsets.push({ symptomClass: cls, q10: qOwn(0.1), median: qOwn(0.5), q90: qOwn(0.9), basis: own });
+    if (own < (usePrior ? PRIOR_LIMITS.timingMinOwn : TIMING.minExcess)) return;
+    if (usePrior) {
+      const ps = pt!.shape.reduce((a, b) => a + b, 0);
+      if (ps > 0) for (let b = 0; b < bins; b++) excess[b] += (PRIOR_LIMITS.timingWeight * pt!.shape[b]) / ps;
+    }
+    const q = quantile(excess);
     const lo = Math.max(minH, q(0.1) / 2), hi = Math.min(maxH, q(0.9) * 2);
     const symptoms = [...new Set(reactions.filter(r => CLASS_OF[r.symptom] === cls).map(r => r.symptom))]
       // a symptom whose general window doesn't overlap the learned one (constipation) keeps its own
-      .filter(k => { const [a, b] = symptomDef(k).windowHours; return a < hi && b > lo; });
+      .filter(k => { const [a, b] = startOf(k); return a < hi && b > lo; });
     if (!symptoms.length) return;
-    const differs = symptoms.some(k => { const [a, b] = symptomDef(k).windowHours; return Math.abs(Math.log(hi / lo) - Math.log(b / a)) > Math.log(1.5); });
+    const differs = symptoms.some(k => { const [a, b] = startOf(k); return Math.abs(Math.log(hi / lo) - Math.log(b / a)) > Math.log(1.5); });
     if (!differs) return;
-    out.push({ symptomClass: cls, symptoms, lo, hi, median: q(0.5), basis: total });
+    out.push({ symptomClass: cls, symptoms, lo, hi, median: q(0.5), basis: own });
   });
-  return out;
+  return { timing: out, onsets };
 }
 
 export const TIMING = { bins: 24, minH: 0.1, maxH: 48, minExcess: 20 };
