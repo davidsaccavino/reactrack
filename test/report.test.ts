@@ -7,6 +7,8 @@ import { BASE, simulate } from './sim/simulate';
 import type { KnownAllergy } from '../src/lib/allergies';
 import { extractIngredients } from '../src/lib/labelText';
 import { parseIngredientText } from '../src/lib/off';
+import { gutInputs, patternsToDiscuss } from '../src/lib/patterns';
+import type { ReactionEvent } from '../src/types';
 
 process.env.TZ = 'UTC';
 
@@ -60,10 +62,54 @@ function pdfOk(bytes: Uint8Array): string | null {
   const s = latin1(bytes);
   const err = pdfOk(bytes);
   check('report with a milk link is a valid PDF', err === null, err ?? `${bytes.length} bytes`);
-  check('report is one page', (s.match(/\/Type \/Page\b/g) ?? []).length === 1);
+  check('report with a link has a second page for patterns', (s.match(/\/Type \/Page\b/g) ?? []).length >= 2);
+  check('page 1 points to the patterns page', /Page 2: patterns worth discussing/.test(s));
+  check('patterns page: heading and "does not diagnose" line', /Patterns worth discussing with your doctor/.test(s) && /ReacTrack does not diagnose/.test(s));
+  check('milk pattern: lactose intolerance and milk allergy, breath test', /Lactose intolerance/.test(s) && /milk protein allergy/.test(s) && /breath test for lactose/.test(s));
+  check('patterns page never states a diagnosis', !/(you have|diagnosed with|likely has|probable)/i.test(s));
   check('report names the suspect', /Milk/.test(s), model.suspects.map(x => x.labels.join('+')).join(', '));
   check('report lists the diagnosed allergy', /Peanut/i.test(s));
   check('report under 100 KB', bytes.length < 100_000, `${bytes.length} bytes`);
+}
+{
+  // patterns come only from suspects, which passed the chance check
+  let shown = 0, noSuspect = 0;
+  for (let k = 1; k <= 30; k++) {
+    const { eats, reactions, checkins } = simulate(k * 104729, { ...BASE, bgPerDay: 0.3 });
+    const model = trainModel(eats, reactions, checkins, ['milk']);
+    if (model.suspects.length) continue;
+    noSuspect++;
+    if (patternsToDiscuss(model).length) shown++;
+    if (noSuspect === 1) {
+      const bytes = buildDoctorReport({ model, eats, reactions, checkins, allergies: [], now: eats[eats.length - 1].timestamp });
+      const txt = latin1(bytes), recurring = !!gutInputs(reactions, eats[eats.length - 1].timestamp, eats[0].timestamp);
+      check('no link: no food pattern, gut summary only when gut symptoms recur',
+        !/Consistent with/.test(txt) && /Rome IV/.test(txt) === recurring
+        && (txt.match(/\/Type \/Page\b/g) ?? []).length === (recurring ? 2 : 1), `recurring ${recurring}`);
+    }
+  }
+  check('no trigger, no suspect: no patterns, even with a named milk check', noSuspect > 20 && shown === 0, `${shown} of ${noSuspect}`);
+}
+{
+  const { eats, reactions, checkins } = simulate(7919, { ...BASE, trigger: 'gluten', days: 45 });
+  const model = trainModel(eats, reactions, checkins);
+  const pt = patternsToDiscuss(model).find(x => x.suspect.groups.includes('gluten'));
+  check('gluten pattern: celiac blood test to ask about', !!pt && pt.tests.some(t => /Celiac blood test/.test(t)), JSON.stringify(pt?.tests));
+  check('gluten pattern: keep eating gluten until tested', !!pt && pt.cautions.some(c => /falsely negative/.test(c)));
+  check('gluten pattern: conditions listed alphabetically, celiac among them', !!pt && pt.conditions.includes('Celiac disease')
+    && pt.conditions.every((c, i, a) => i === 0 || a[i - 1].localeCompare(c) <= 0), JSON.stringify(pt?.conditions));
+  const bytes = buildDoctorReport({ model, eats, reactions, checkins, allergies: [], now: eats[eats.length - 1].timestamp });
+  check('gluten report is a valid PDF', pdfOk(bytes) === null);
+}
+{
+  const t0 = Date.UTC(2026, 5, 1, 12);
+  const day = 86_400_000;
+  const r = (d: number, symptom: ReactionEvent['symptom']) => ({ id: `${d}${symptom}`, timestamp: t0 + d * day, symptom, severity: 2 } as ReactionEvent);
+  const often = [...Array.from({ length: 40 }, (_, i) => r(i * 2, 'stomach_pain')), ...Array.from({ length: 10 }, (_, i) => r(i * 7 + 1, 'diarrhea'))];
+  const g = gutInputs(often, t0 + 80 * day, t0);
+  check('gut inputs: counts pain days and diarrhea days', !!g && g.painDays === 40 && g.diarrheaDays === 10 && g.days === 80, JSON.stringify(g));
+  check('gut inputs: rare gut symptoms give no section', gutInputs([r(3, 'gas'), r(40, 'bloating')], t0 + 80 * day, t0) === null);
+  check('gut inputs: only the last 3 months', gutInputs(often, t0 + 400 * day, t0) === null);
 }
 {
   const w = textWidth('Hello', 10, false);

@@ -8,6 +8,7 @@ import { dayKey } from './inference';
 import { fmtGrams } from './format';
 import { fmtTimes, pct, rateRatio, strengthOf, STRENGTH_LABEL, wilson } from './stats';
 import { PdfPage, buildPdf, fitText, wrapText } from './pdf';
+import { NOT_IN_LOGS, gutInputs, patternsToDiscuss, type GutInputs, type Pattern } from './patterns';
 
 const HOUR = 3600_000, DAY = 24 * HOUR;
 const X0 = 48, RIGHT = 564, W = RIGHT - X0;
@@ -115,6 +116,10 @@ export function buildDoctorReport(input: ReportInput): Uint8Array<ArrayBuffer> {
     }
   }
 
+  const patterns = patternsToDiscuss(model);
+  const gut = gutInputs(reactions, now, first);
+  if (patterns.length || gut) para('Page 2: patterns worth discussing with a doctor, and the tests to ask about.', { color: GRAY, gap: 4 });
+
   // ---- timeline ----
   const nDays = Math.max(7, Math.min(60, Math.ceil((now - first) / DAY) + 1));
   heading(`Symptom timeline, last ${nDays} days`);
@@ -149,13 +154,104 @@ export function buildDoctorReport(input: ReportInput): Uint8Array<ArrayBuffer> {
   if (!recent.length) para('No symptoms logged.');
   else if (shown < recent.length) p.text(X0, Math.min(y, BOTTOM + 8), `${recent.length - shown} earlier symptoms not shown.`, { size: 8, color: GRAY });
 
-  // ---- footer ----
+  footer(p);
+  const pages = [p];
+  if (patterns.length || gut) pages.push(...patternsPages(patterns, gut));
+  return buildPdf(pages, 'Food and symptom summary');
+}
+
+function footer(p: PdfPage) {
   p.line(X0, 756, RIGHT, 756, 0.5, 0.75);
   for (const [i, line] of wrapText('Self-logged data. A "link" means symptoms followed meals with that food more often than chance would explain '
     + 'in this person\'s logs; it is a lead to test, not a diagnosis or an allergy test result. Ingredient amounts are estimates from product labels.', 7.5, W).entries()) {
     p.text(X0, 767 + i * 9.5, line, { size: 7.5, color: GRAY });
   }
-  return buildPdf([p], 'Food and symptom summary');
+}
+
+// ---------- page 2: patterns worth discussing ----------
+
+function patternsPages(patterns: Pattern[], gut: GutInputs | null): PdfPage[] {
+  const pages: PdfPage[] = [];
+  let p = new PdfPage(), y = 56;
+  const newPage = () => {
+    footer(p); pages.push(p);
+    p = new PdfPage(); y = 56;
+    p.text(X0, y, 'Patterns worth discussing with your doctor (continued)', { size: 12, bold: true });
+    y += 20;
+  };
+  // keep a block on one page
+  const need = (h: number) => { if (y + h > BOTTOM) newPage(); };
+  const para = (s: string, o: { size?: number; bold?: boolean; color?: number | [number, number, number]; indent?: number; gap?: number } = {}) => {
+    const size = o.size ?? 9.5, lh = size * 1.3, x = X0 + (o.indent ?? 0);
+    for (const line of wrapText(s, size, RIGHT - x, o.bold)) {
+      need(lh);
+      p.text(x, y, line, { size, bold: o.bold, color: o.color });
+      y += lh;
+    }
+    y += o.gap ?? 2;
+  };
+  const list = (title: string, items: string[]) => {
+    para(title, { size: 9, bold: true, indent: 10, gap: 0 });
+    for (const it of items) para(`- ${it}`, { size: 9, indent: 18, gap: 0 });
+    y += 3;
+  };
+
+  p.text(X0, y, 'Patterns worth discussing with your doctor', { size: 16, bold: true });
+  p.text(RIGHT, y, 'ReacTrack', { size: 10, bold: true, color: TEAL, align: 'right' });
+  y += 18;
+  para('ReacTrack does not diagnose. Each pattern below is a food that symptoms followed more often than chance would explain '
+    + 'in these logs, after allowing for the other foods listed and for time of day. The same pattern fits several conditions, '
+    + 'and only testing can tell them apart. Conditions are listed alphabetically, not by likelihood.', { color: GRAY, gap: 8 });
+
+  for (const pt of patterns) {
+    const s = pt.suspect, sym = CLASS_LABEL[s.symptomClass];
+    const title = suspectTitle(s.labels, s.groups, s.minGrams);
+    need(70 + 12 * (pt.conditions.length + pt.tests.length) + 24 * pt.cautions.length + (s.groups.length > 1 ? 12 : 0));
+    para(`${cap(sym)} after ${title}`, { bold: true, size: 10.5, gap: 1 });
+    y = rateChart(p, y, `With ${title}`, s.nExposedFollowed, s.nExposed, s.nOtherFollowed, s.nOther, sym);
+    if (s.groups.length > 1) para('These were almost always eaten together, so the logs cannot say which one it is.', { size: 9, indent: 10, color: GRAY });
+    list('Consistent with, among other causes:', pt.conditions);
+    list('Worth asking about:', pt.tests);
+    for (const c of pt.cautions) para(c, { size: 9, bold: true, indent: 10, color: [0.6, 0.1, 0.05] });
+    y += 8;
+  }
+
+  if (gut) {
+    need(150);
+    y += 4;
+    p.text(X0, y, 'Recurring gut symptoms: what the log shows for the IBS (Rome IV) questions', { size: 11.5, bold: true, color: TEAL });
+    y += 4; p.line(X0, y, RIGHT, y, 0.5, 0.75); y += 12;
+    const perWeek = (d: number) => (d * 7 / gut.days).toFixed(1);
+    para(`Over the last ${gut.days} days, gut symptoms were logged on ${gut.gutDays} days: stomach pain on ${gut.painDays} `
+      + `(about ${perWeek(gut.painDays)} days a week), diarrhea on ${gut.diarrheaDays}, constipation on ${gut.constipationDays}, `
+      + `bloating on ${gut.bloatingDays}.`, { gap: 3 });
+    if (gut.days < 90) para(`The questions look back 3 months; this log covers ${gut.days} days.`, { color: GRAY, gap: 3 });
+    list('Not recorded by the app, for the clinician to ask:', NOT_IN_LOGS);
+  }
+
+  footer(p); pages.push(p);
+  return pages;
+}
+
+/** Two bars: share of meals followed by the symptom with the food and without, with 95% ranges. */
+function rateChart(p: PdfPage, top: number, label: string, k1: number, n1: number, k2: number, n2: number, sym: string): number {
+  const x0 = X0 + 10, labW = 150, barW = 220, bx = x0 + labW, h = 8;
+  const rows: [string, number, number, [number, number, number] | number][] = [[label, k1, n1, TEAL], ['Other meals', k2, n2, 0.62]];
+  let y = top;
+  for (const [name, k, n, color] of rows) {
+    const r = wilson(k, n);
+    p.text(x0, y + 7, fitText(name, 8.5, labW - 6), { size: 8.5 });
+    p.rect(bx, y, barW, h, { fill: 0.93 });
+    p.rect(bx, y, barW * r.est, h, { fill: color });
+    const lo = bx + barW * r.lo, hi = bx + barW * r.hi, mid = y + h / 2;
+    p.line(lo, mid, hi, mid, 0.8, 0.15);
+    p.line(lo, mid - 3, lo, mid + 3, 0.8, 0.15);
+    p.line(hi, mid - 3, hi, mid + 3, 0.8, 0.15);
+    p.text(bx + barW + 6, y + 7, `${pct(r.est)} of ${n} meals (95% range ${pct(r.lo)}-${pct(r.hi)})`, { size: 8, color: GRAY });
+    y += h + 6;
+  }
+  p.text(bx, y + 6, `Share of meals followed by ${sym}`, { size: 7.5, color: GRAY });
+  return y + 16;
 }
 
 // ---------- timeline ----------
