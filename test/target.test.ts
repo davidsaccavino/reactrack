@@ -52,7 +52,7 @@ const goal = (rate: number, since = dayString(D0)): Goal => ({ rateKgPerWeek: ra
   const capped = computeTarget(P, goal(0), weights60, intake, D0 + 27)!;
   const steps = capped.weeks.map(w => w.kcal);
   const maxStep = Math.max(...steps.slice(1).map((k, i) => Math.abs(k - steps[i])));
-  check('weekly change capped at 150 kcal', maxStep <= 150 && capped.weeks.some(w => w.limits.includes('weekly_change')), `largest step ${maxStep}`);
+  check('weekly change capped at 250 kcal', maxStep <= 250 && capped.weeks.some(w => w.limits.includes('weekly_change')), `largest step ${maxStep}`);
   const reset = computeTarget(P, goal(0, dayString(D0 + 27)), weights60, intake, D0 + 27)!;
   check('a reset starts from the full new number', Math.abs(reset.kcal - Math.round(reset.expenditure.kcal)) <= 1 && reset.kcal > capped.kcal,
     `${reset.kcal} after reset, ${capped.kcal} capped`);
@@ -104,8 +104,8 @@ const goal = (rate: number, since = dayString(D0)): Goal => ({ rateKgPerWeek: ra
     const r = run(rate, bias);
     console.log(`      ${label}: ${r.n} people (${r.limited} hit a guardrail); within 0.1 kg/week over 12 weeks ${pct(r.w01)}, within 0.2 ${pct(r.w02)}; weeks 5-12 within 0.1 ${pct(r.late01)}; median error ${r.median.toFixed(2)}`);
     check(`${label}: median error under 0.1 kg a week over 12 weeks`, r.median < 0.1, r.median.toFixed(3));
-    check(`${label}: within 0.2 kg a week over 12 weeks for 75%`, r.w02 >= 0.75, pct(r.w02));
-    check(`${label}: within 0.1 kg a week in weeks 5-12 for 70%`, r.late01 >= 0.7, pct(r.late01));
+    check(`${label}: within 0.2 kg a week over 12 weeks for 90%`, r.w02 >= 0.9, pct(r.w02));
+    check(`${label}: within 0.1 kg a week in weeks 5-12 for 75%`, r.late01 >= 0.75, pct(r.late01));
   }
 }
 

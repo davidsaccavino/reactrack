@@ -63,7 +63,7 @@ const W = (i: number, kg: number): WeightEntry => ({ day: dayString(D0 + i), kg,
   const weights = Array.from({ length: 21 }, (_, i) => W(i, 70));
   const est = estimateExpenditure(p, weights, new Map(), D0 + 20)!;
   check('with no full days the estimate holds at the starting guess', near(est.kcal, est.start, 1e-9) && est.held && est.steps.every(s => s.held));
-  check('the starting guess is resting rate times activity', near(est.start, restingRate(p, 70, 2026) * 1.375, 1e-9));
+  check('the starting guess is resting rate times activity, less 10%', near(est.start, restingRate(p, 70, 2026) * 1.375 * 0.9, 1e-9));
   check('while it holds, its uncertainty stays at 300 kcal', near(est.sd, 300, 1e-6), est.sd.toFixed(1));
   check('no weigh-ins: no estimate', estimateExpenditure(p, [], new Map(), D0) === null);
 

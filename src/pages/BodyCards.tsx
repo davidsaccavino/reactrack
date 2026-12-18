@@ -50,7 +50,7 @@ export function BodySection({ settings, now }: { settings: NutritionSettings; no
           <div className="small">Likely between {fmtKcal(roundKcal(b.estimate.low))} and {fmtKcal(roundKcal(b.estimate.high))} kcal.</div>
           <p className="muted small">
             {b.estimate.steps.length === 0
-              ? 'This starts from your height, age, weight and activity. After a week it begins to learn from your weigh-ins and the days you mark as fully logged.'
+              ? 'This starts from your height, age, weight and activity, less 10% for the food that logs usually leave out. After a week it begins to learn from your weigh-ins and the days you mark as fully logged.'
               : b.estimate.held ? `Log a few full days to update this. ${b.estimate.fullDays} of the last 28 days are marked as fully logged, and it needs ${MIN_FULL_DAYS}.`
               : `Worked out from your weight trend and ${b.estimate.fullDays} fully logged days in the last four weeks.`}
             {' '}This is energy as you log it, not a lab measurement: if your logs leave some food out, it comes out lower by the same share.
@@ -136,7 +136,7 @@ function GoalCard({ settings, b, today }: { settings: NutritionSettings; b: Body
             <button key={f} className={Math.abs(g.fatShare - f) < 0.001 ? 'sel' : ''} onClick={() => save({ fatShare: f })}>{Math.round(f * 100)}%</button>
           ))}
         </div>
-        <p className="muted small">Carbs fill the rest. The target moves at most 150 kcal a week and never goes below your estimated resting energy.</p>
+        <p className="muted small">Carbs fill the rest. The target moves at most 250 kcal a week and never goes below your estimated resting energy.</p>
         <div className="row-actions">
           <button className="secondary" onClick={() => save({}, true)}>Reset to this week's number</button>
           <button className="secondary" onClick={() => saveNutrition({ goal: undefined })}>Remove goal</button>

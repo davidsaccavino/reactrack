@@ -7,8 +7,8 @@
 // moves by intake minus expenditure (logged intake on fully logged days, the
 // usual intake on other days); each weigh-in is mass plus the water swing, which
 // carries over partly from one day to the next. It starts from a guess
-// (Mifflin-St Jeor times an activity level) and lets expenditure drift as the
-// body adapts. Standard public methods; pure functions, no storage.
+// (Mifflin-St Jeor times an activity level, less 10% for the food logs usually
+// leave out) and lets expenditure drift as the body adapts. Standard public methods; pure functions, no storage.
 
 export const KCAL_PER_KG = 7700;
 export const WINDOW_DAYS = 28;        // weigh-ins used for the trend line, and full days counted for the message
@@ -17,6 +17,7 @@ export const OUTLIER_SHARE = 0.03;    // weigh-ins more than 3% off the line (or
 export const MIN_RECENT_WEIGHINS = 5; // in the last 14 days, for a trend line
 export const MIN_FULL_DAYS = 3;       // fully logged days in the last 28, before expenditure moves from the guess
 export const START_SD = 300;          // kcal, uncertainty of the starting guess
+export const LOGGED_SHARE_GUESS = 0.9; // logs usually leave out about a tenth of what's eaten, so the guess starts 10% lower
 export const DRIFT_SD_PER_DAY = 15;   // kcal, how far true expenditure may wander each day
 export const WATER_SD = 0.6;          // kg, typical day-to-day water swing, before the person's own weigh-ins say otherwise
 export const WATER_CARRY = 0.5;       // share of yesterday's water swing still there today
@@ -204,7 +205,7 @@ export function waterSwing(sorted: readonly WeightEntry[], endDay: number): numb
 
 /**
  * The expenditure estimate on `today`. Starts on the first weigh-in day from
- * the resting rate times the activity level, then runs the filter one day at a
+ * the resting rate times the activity level, less 10%, then runs the filter one day at a
  * time. Weigh-ins more than 3% off what it expects are left out. While the last
  * 28 days hold fewer than 3 fully logged days, expenditure stays where it is
  * (the weigh-ins still update the mass). The number returned is the latest
@@ -220,7 +221,7 @@ export function estimateExpenditure(
   const year = new Date(today * 86_400_000).getUTCFullYear();
   const byDay = new Map(sorted.map(w => [dayNumber(w.day), w.kg]));
   const startKg = median(sorted.slice(0, 3).map(w => w.kg));
-  const startE = restingRate(profile, startKg, year) * profile.activity;
+  const startE = restingRate(profile, startKg, year) * profile.activity * LOGGED_SHARE_GUESS;
   const full = (d: number) => { const k = intakeByFullDay.get(d); return k !== undefined && k > 0 ? k : undefined; };
   const fullIn = (d: number) => { let n = 0; for (let i = d - WINDOW_DAYS + 1; i <= d; i++) if (full(i) !== undefined) n++; return n; };
 
