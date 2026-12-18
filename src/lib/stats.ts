@@ -88,21 +88,27 @@ export const STRENGTH_MEANS: Record<Strength, string> = {
   likely: 'symptoms follow it at least about 1.5 times as often as after your other meals',
   strong: 'symptoms follow it at least about 3 times as often (or 2 times, with very little chance it is luck)',
 };
+/** The same, when the all-foods model's chance decides the strength. */
+export const STRENGTH_MEANS_CHANCE: Record<Strength, string> = {
+  possible: 'ReacTrack gives it less than an 80% chance of playing a part, so it may turn out to be something eaten with it',
+  likely: 'ReacTrack gives it an 80 to 95% chance of playing a part (in tests on made-up logs, about 8 in 10 of these were real)',
+  strong: 'ReacTrack gives it a 95% or higher chance of playing a part (in tests on made-up logs, almost all of these were real)',
+};
 export const STRENGTH_LEVEL: Record<Strength, 1 | 2 | 3> = { possible: 1, likely: 2, strong: 3 };
 
-interface LinkCounts { nExposedFollowed: number; nExposed: number; nOtherFollowed: number; nOther: number; pValue?: number }
+interface LinkCounts { nExposedFollowed: number; nExposed: number; nOtherFollowed: number; nOther: number; pValue?: number; probability?: number }
 const finite = (x: number) => (Number.isFinite(x) ? x : 0);
 
 /**
- * Links strongest first: by strength, then by the cautious end of the range,
+ * Links strongest first: by strength, then by the model's chance, then by the cautious end of the range,
  * then by the middle estimate. Home's "strongest link", the Results list and
  * the doctor report all use this order, so they agree.
  */
 export function rankLinks<T extends LinkCounts>(links: readonly T[]): T[] {
   const keyed = links.map(l => {
     const r = rateRatio(l.nExposedFollowed, l.nExposed, l.nOtherFollowed, l.nOther);
-    return { l, level: STRENGTH_LEVEL[strengthOf(r, l.pValue)], lo: finite(r.lo), est: finite(r.est) };
+    return { l, level: STRENGTH_LEVEL[strengthOf(r, l.pValue, l.probability)], p: l.probability ?? 0, lo: finite(r.lo), est: finite(r.est) };
   });
-  keyed.sort((a, b) => b.level - a.level || b.lo - a.lo || b.est - a.est);
+  keyed.sort((a, b) => b.level - a.level || b.p - a.p || b.lo - a.lo || b.est - a.est);
   return keyed.map(k => k.l);
 }
