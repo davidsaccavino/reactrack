@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, exportAll, importAll, markExported, parseBundle } from '../db';
+import { db, exportAll, importAll, markExported, parseBundle, setMeta } from '../db';
 import { persistState, requestPersistence, type PersistState } from '../lib/storage';
 import { fmtTime, useKnownAllergies } from '../hooks';
 import { isNative } from '../lib/platform';
 import { DEFAULT_REMINDER, parseReminder, type ReminderSettings } from '../lib/reminderSchedule';
 import { allergyName } from '../lib/allergies';
 import AllergySetup from '../components/AllergySetup';
-import { PageHead } from '../components/Icon';
+import { GLASS_KEY, parseGlassMode, type GlassMode } from '../lib/glass';
 
 const PERSIST_TEXT: Record<PersistState, string> = {
   persisted: 'Your browser has agreed to keep this data unless you clear it yourself.',
@@ -75,7 +75,6 @@ export default function SettingsPage() {
 
   return (
     <div>
-      <PageHead title="Settings" />
       {msg && <div className="notice">{msg}</div>}
 
       <div className="card">
@@ -131,6 +130,8 @@ export default function SettingsPage() {
       </div>
 
       {isNative && <ReminderCard />}
+
+      <LookCard />
 
       <div className="card">
         <h3>About ReacTrack</h3>
@@ -193,6 +194,29 @@ function ReminderCard() {
           const [h, m] = e.target.value.split(':').map(Number);
           if (Number.isInteger(h) && Number.isInteger(m)) void saveSettings({ ...settings, hour: h, minute: m });
         }} />
+    </div>
+  );
+}
+
+const GLASS_TEXT: Record<GlassMode, string> = {
+  auto: 'Frosted glass is on unless this phone looks too slow for it.',
+  on: 'Frosted glass is always on.',
+  off: 'Solid panels: smoother on older phones and easier to read.',
+};
+
+/** Frosted glass on, off, or automatic. */
+function LookCard() {
+  const mode = parseGlassMode(useLiveQuery(() => db.meta.get(GLASS_KEY), [])?.value);
+  const opts: [GlassMode, string][] = [['auto', 'Automatic'], ['on', 'Glass'], ['off', 'Solid']];
+  return (
+    <div className="card">
+      <h3>Look</h3>
+      <div className="seg small">
+        {opts.map(([k, label]) => (
+          <button key={k} className={mode === k ? 'sel' : ''} onClick={() => setMeta(GLASS_KEY, k)}>{label}</button>
+        ))}
+      </div>
+      <p className="muted small" style={{ margin: 0 }}>{GLASS_TEXT[mode]}</p>
     </div>
   );
 }
