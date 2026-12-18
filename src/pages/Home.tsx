@@ -245,7 +245,7 @@ export function ResultsPage({ model, allergies, onEditAllergies }: {
   return (
     <div className="feed">
       <Topic id="results" icon="sparkle" title="What your logs show" defaultOpen summary={s.results}>
-        {model ? <ResultsSection model={model} allergies={allergies} />
+        {model ? <ResultsSection model={model} />
           : <div className="card muted small">Working it out…</div>}
       </Topic>
       {model?.ready && <>
