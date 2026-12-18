@@ -200,7 +200,7 @@ export interface ClassCounts {
   symptomClass: SymptomClass;
   nExposed: number; nExposedFollowed: number;
   nOther: number; nOtherFollowed: number;
-  leftOut?: string[];  // labels of already-found suspects whose meals were left out of this comparison
+  adjustedFor?: string[];  // labels of already-found suspects: meals with and without them were compared apart
 }
 
 /**

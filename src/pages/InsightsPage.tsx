@@ -248,10 +248,11 @@ function CheckCard({ allergy, check, model }: { allergy: KnownAllergy; check?: G
     body = <>
       <div>{lead}</div>
       <RateBars name={short} k={best.nExposedFollowed} n={best.nExposed} baseK={best.nOtherFollowed} baseN={best.nOther} />
-      {best.leftOut && (
+      {best.adjustedFor && (
         <div className="muted small">
-          Meals with {best.leftOut.map(lower).join(' or ')} are left out of this comparison, because
-          {best.leftOut.length === 1 ? ' it already goes' : ' they already go'} with your {sym(best.symptomClass)}.
+          {best.adjustedFor.map(lower).join(' and ')} {best.adjustedFor.length === 1 ? 'already goes' : 'already go'} with
+          your {sym(best.symptomClass)}, so meals with and without {best.adjustedFor.length === 1 ? 'it' : 'them'} are
+          compared separately.
         </div>
       )}
       {check.verdict === 'unlikely' && check.classes.length > 1 && (

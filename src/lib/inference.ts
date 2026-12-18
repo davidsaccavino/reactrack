@@ -57,7 +57,7 @@ export const ENGINE = {
   minReactions: 3,        // per symptom class
   minExposed: 3,          // a group needs >= 3 exposed and >= 3 unexposed meals to be tested
   maxPermutations: 199,
-  maxSuspects: 3,
+  maxSuspects: 6,
   coverageHours: 12,      // a meal is "observed" if every day touched by [t, t + 12 h] is observed
   aliasFrac: 0.1,         // "almost never eaten apart": <= max(1, 10%) of meals apart, both ways
   refDoseQuantile: 0.2,
@@ -130,7 +130,7 @@ function lowerBound(times: Float64Array, x: number): number {
  */
 function attribute(
   times: Float64Array, ra: ReactionArrays, t0: number, span: number, shiftDays: number,
-  out: Float32Array[], followed?: Uint8Array[],
+  out: Float32Array[], followed?: Uint8Array[], weight?: (Float32Array | null)[],
 ) {
   for (const o of out) o.fill(0);
   const idx: number[] = []; const k: number[] = [];
@@ -146,6 +146,10 @@ function attribute(
     }
     if (!idx.length) continue;
     const c = ra.cls[r], w = ra.w[r], o = out[c];
+    // Meals with a trigger already found for the class take a larger share
+    // of a reaction, in proportion to how much more often symptoms follow it.
+    const wt = weight?.[c];
+    if (wt) { ksum = 0; for (let j = 0; j < idx.length; j++) { k[j] *= wt[idx[j]]; ksum += k[j]; } }
     for (let j = 0; j < idx.length; j++) o[idx[j]] += (w * k[j]) / ksum;
     if (followed) for (const i of idx) followed[c][i] = 1;
   }
@@ -161,6 +165,8 @@ interface ClassFamily {
   plain: number[];                     // members whose content is fully known
   quick: number[];                     // quick-logged members (known only for some features)
   exposedLists: Map<number, number[]>; // eligible group -> member meals exposing it
+  stratum: Uint8Array;                 // per meal: the comparison stratum it falls in
+  nStrata: number;
 }
 
 function splitMembers(members: number[], isQuick: Uint8Array) {
@@ -176,19 +182,33 @@ function comparable(fam: ClassFamily, g: number, known: KnownFn): number {
   return n;
 }
 
+/**
+ * Stratified two-sample z per feature: exposed meals are compared only with
+ * unexposed meals in the same stratum (time of day), and the strata are
+ * pooled. With a steady diet most symptoms land at the same times of day,
+ * so a plain comparison credits every food eaten at those times, and the
+ * day-shift null (which keeps meal times) then needs a very large z to beat.
+ */
 function zScores(fam: ClassFamily, y: Float32Array, known: KnownFn): Map<number, number> {
-  let n = 0, s = 0, ss = 0;
-  for (const i of fam.plain) { const v = y[i]; n++; s += v; ss += v * v; }
+  const K = fam.nStrata, st = fam.stratum;
+  const n0 = new Float64Array(K), s0 = new Float64Array(K), ss0 = new Float64Array(K);
+  for (const i of fam.plain) { const v = y[i], k = st[i]; n0[k]++; s0[k] += v; ss0[k] += v * v; }
   const res = new Map<number, number>();
+  const n = new Float64Array(K), S = new Float64Array(K), SS = new Float64Array(K);
+  const nE = new Float64Array(K), sE = new Float64Array(K);
   for (const [g, list] of fam.exposedLists) {
-    let nn = n, S = s, SS = ss;
-    for (const i of fam.quick) if (known(i, g)) { const v = y[i]; nn++; S += v; SS += v * v; }
-    const s2 = nn > 1 ? (SS - (S * S) / nn) / (nn - 1) : 0;
-    const nE = list.length, nU = nn - nE;
-    if (s2 <= 1e-12 || nU <= 0) { res.set(g, 0); continue; }
-    let se = 0;
-    for (const i of list) se += y[i];
-    res.set(g, (se / nE - (S - se) / nU) / Math.sqrt(s2 * (1 / nE + 1 / nU)));
+    n.set(n0); S.set(s0); SS.set(ss0); nE.fill(0); sE.fill(0);
+    for (const i of fam.quick) if (known(i, g)) { const v = y[i], k = st[i]; n[k]++; S[k] += v; SS[k] += v * v; }
+    for (const i of list) { const k = st[i]; nE[k]++; sE[k] += y[i]; }
+    let num = 0, varSum = 0;
+    for (let k = 0; k < K; k++) {
+      const nk = n[k], ek = nE[k];
+      if (nk < 2 || ek === 0 || ek === nk) continue;
+      const s2 = (SS[k] - (S[k] * S[k]) / nk) / (nk - 1);
+      num += sE[k] - (ek * S[k]) / nk;
+      varSum += (ek * (nk - ek) / nk) * s2;
+    }
+    res.set(g, varSum > 1e-12 ? num / Math.sqrt(varSum) : 0);
   }
   return res;
 }
@@ -201,7 +221,11 @@ export function trainModel(
   eatsIn: EatEvent[], reactionsIn: ReactionEvent[], checkins: CheckIn[] = [],
   checkGroups: string[] = [],
 ): ModelState {
-  const eats = [...eatsIn].sort((a, b) => a.timestamp - b.timestamp);
+  const foods = [...eatsIn].sort((a, b) => a.timestamp - b.timestamp);
+  // The unit of analysis is the sitting, not the single food: foods eaten
+  // together share one outcome, and counting them one by one would spread
+  // each symptom over everything on the plate.
+  const eats = toSittings(foods);
   const reactions = [...reactionsIn].sort((a, b) => a.timestamp - b.timestamp);
   const times = Float64Array.from(eats.map(e => e.timestamp));
 
@@ -264,6 +288,29 @@ export function trainModel(
     const t = times[i];
     for (let j = lowerBound(times, t - sitWin); j < times.length && times[j] <= t + sitWin; j++) if (j !== i) cb(j);
   };
+  // Comparison strata: time of day in 3-hour blocks (local time), crossed with
+  // how much of each trigger already found for the class the meal held. A
+  // food is then compared only with meals like it in both, so a food eaten
+  // with the trigger is judged by the trigger meals with and without it, and
+  // those meals aren't thrown away.
+  const timeBin = Uint8Array.from(eats.map(e => Math.floor(new Date(e.timestamp).getHours() / 3)));
+  const adjust: Adjustment[] = [];
+  const stratify = (c: number, skip: Set<string>) => {
+    const lv = adjust.filter(a => a.c === c && !a.groups.some(g => skip.has(g))).map(a => a.level);
+    if (!lv.length) return { stratum: timeBin, nStrata: 8 };
+    const stratum = new Uint8Array(eats.length);
+    let nStrata = 8;
+    const codes = new Map<string, number>();
+    for (let i = 0; i < eats.length; i++) {
+      let key = String(timeBin[i]);
+      for (const l of lv) key += l[i];
+      let code = codes.get(key);
+      if (code === undefined) codes.set(key, (code = codes.size));
+      stratum[i] = Math.min(code, 255);
+    }
+    nStrata = Math.min(codes.size, 256);
+    return { stratum, nStrata };
+  };
   const anyFeature = new Map(features.map((f, fi) => [f, fi] as const).filter(([f]) => f.minGrams === 0)
     .map(([f, fi]) => [f.group, fi]));
 
@@ -302,28 +349,24 @@ export function trainModel(
   };
 
   // --- the user's own suspected sensitivities: counts, then (when ready) a test ---
-  // One family per symptom class, the group tested "in any amount". Meals
-  // with a suspect the engine already found for that class are left out (as
-  // in the step-down), so a food that is merely eaten alongside the real
-  // trigger isn't credited with its symptoms.
+  // One family per symptom class, the group tested "in any amount", compared
+  // within the same strata as the step-down: meals with and without a
+  // trigger the engine already found for that class are compared apart, so
+  // a food eaten alongside the real trigger isn't credited with its symptoms.
   const analysedIdx: number[] = [];
   for (let i = 0; i < eats.length; i++) if (analysed[i]) analysedIdx.push(i);
   const checkGroupsU = [...new Set(checkGroups)];
-  const buildChecks = (excludedBy: Set<number>[], found: Suspect[], near: NearMask[]) => checkGroupsU.map(g => {
+  const buildChecks = (excludedBy: Set<number>[], found: Suspect[]) => checkGroupsU.map(g => {
     const gi = anyFeature.get(g);
     const classes: ClassCounts[] = [];
     const fams: ClassFamily[] = [];
     SYMPTOM_CLASSES.forEach((cls, c) => {
-      // never leave out the checked group itself, or a suspect set it belongs to
+      // never adjust for the checked group itself, or a suspect set it belongs to
       const own = new Set(found.filter(f => f.symptomClass === cls && f.groups.includes(g)).flatMap(f => f.groups));
       own.add(g);
       const ex = [...excludedBy[c]].filter(x => !own.has(features[x].group));
-      // ...and meals eaten in the same sitting as those suspects
-      const masks = near.filter(m => m.c === c && !m.groups.some(x => own.has(x))).map(m => m.mask);
-      const members = ex.length || masks.length
-        ? analysedIdx.filter(i => !exposed[i].some(x => ex.includes(x)) && !masks.some(m => m[i])
-          && (!isQuick[i] || ex.every(x => known(i, x))))
-        : analysedIdx;
+      // a quick-logged meal that may hold one of those suspects can't be placed in a stratum
+      const members = ex.length ? analysedIdx.filter(i => !isQuick[i] || ex.every(x => known(i, x))) : analysedIdx;
       const list = gi === undefined ? [] : members.filter(i => exposed[i].includes(gi));
       const inList = new Set(list);
       const other = gi === undefined ? members : members.filter(i => !inList.has(i) && known(i, gi));
@@ -332,10 +375,10 @@ export function trainModel(
         symptomClass: cls,
         nExposed: list.length, nExposedFollowed: list.filter(i => followed[c][i]).length,
         nOther: other.length, nOtherFollowed: other.filter(i => followed[c][i]).length,
-        ...(ex.length ? { leftOut: [...new Set(ex.map(x => GROUP_LABEL[features[x].group] ?? features[x].group))] } : {}),
+        ...(ex.length ? { adjustedFor: [...new Set(ex.map(x => GROUP_LABEL[features[x].group] ?? features[x].group))] } : {}),
       });
       if (gi !== undefined && list.length >= ENGINE.minExposed && other.length >= ENGINE.minExposed) {
-        fams.push({ c, members, ...splitMembers(members, isQuick), exposedLists: new Map([[gi, list]]) });
+        fams.push({ c, members, ...splitMembers(members, isQuick), exposedLists: new Map([[gi, list]]), ...stratify(c, own) });
       }
     });
     const n = gi === undefined ? 0 : analysedIdx.filter(i => exposed[i].includes(gi)).length;
@@ -348,8 +391,8 @@ export function trainModel(
     }
     return { z: best, c: cBest };
   };
-  const finishChecks = (nulls: Float32Array[][] | null, excludedBy: Set<number>[], found: Suspect[], near: NearMask[]) => {
-    const checkFams = buildChecks(excludedBy, found, near);
+  const finishChecks = (nulls: Float32Array[][] | null, excludedBy: Set<number>[], found: Suspect[]) => {
+    const checkFams = buildChecks(excludedBy, found);
     // Step-down max test across the user's own list (as for the engine's
     // suspects): the strongest named group must beat the strongest of all of
     // them under every day shift, the next one the strongest of the rest, and
@@ -389,40 +432,49 @@ export function trainModel(
   };
 
   const noneExcluded = Array.from({ length: NC }, () => new Set<number>());
-  if (!ready) { finishChecks(null, noneExcluded, [], []); return base; }
+  if (!ready) { finishChecks(null, noneExcluded, []); return base; }
 
   // --- permutation shifts (whole days, circular) ---
   const nShifts = Math.min(nDays - 1, ENGINE.maxPermutations);
   const shifts = Array.from({ length: nShifts }, (_, j) => 1 + Math.floor((j * (nDays - 1)) / nShifts));
-  const nullCredits: Float32Array[][] = shifts.map(s => {
-    const o = Array.from({ length: NC }, () => new Float32Array(eats.length));
-    attribute(times, ra, t0, span, s, o);
-    return o;
-  });
+  const nullCredits: Float32Array[][] = shifts.map(() => Array.from({ length: NC }, () => new Float32Array(eats.length)));
+  const weight: (Float32Array | null)[] = Array.from({ length: NC }, () => null);
+  const reattribute = () => {
+    attribute(times, ra, t0, span, 0, obs, undefined, weight);
+    shifts.forEach((s, j) => attribute(times, ra, t0, span, s, nullCredits[j], undefined, weight));
+  };
+  reattribute();
   base.nPermutations = nShifts;
 
   // --- step-down rounds ---
   const excluded: Set<number>[] = Array.from({ length: NC }, () => new Set<number>());
-  const nearMasks: NearMask[] = [];
   const suspects: Suspect[] = [];
-  const suspectFeatures: number[][] = [];
+  const expMeals: number[][] = [];  // each suspect's meals, in its round
+  const expFeat: number[] = [];     // ...and the feature that won it
+  // a quick-logged meal that may contain a found suspect can't be placed in a stratum
+  const fullMembers = (c: number) => {
+    const m: number[] = [];
+    for (let i = 0; i < eats.length; i++)
+      if (analysed[i] && (!isQuick[i] || [...excluded[c]].every(g => known(i, g)))) m.push(i);
+    return m;
+  };
 
   const buildFamily = (c: number): ClassFamily | null => {
     if (classReactions[c] < ENGINE.minReactions) return null;
-    const members: number[] = [];
-    const masks = nearMasks.filter(m => m.c === c).map(m => m.mask);
-    for (let i = 0; i < eats.length; i++) {
-      // a quick-logged meal that may contain the suspect can't help test anything else either
-      if (analysed[i] && !exposed[i].some(g => excluded[c].has(g)) && !masks.some(m => m[i])
-        && (!isQuick[i] || [...excluded[c]].every(g => known(i, g)))) members.push(i);
-    }
+    const members = fullMembers(c);
     const lists = new Map<number, number[]>();
     for (const i of members) for (const g of exposed[i]) {
+      if (excluded[c].has(g)) continue;
       let l = lists.get(g); if (!l) lists.set(g, (l = [])); l.push(i);
     }
-    const fam: ClassFamily = { c, members, ...splitMembers(members, isQuick), exposedLists: lists };
+    const fam: ClassFamily = { c, members, ...splitMembers(members, isQuick), exposedLists: lists, ...stratify(c, new Set()) };
+    const found = adjust.filter(a => a.c === c).map(a => a.level);
     for (const [g, l] of lists) {
-      if (l.length < ENGINE.minExposed || comparable(fam, g, known) - l.length < ENGINE.minExposed) lists.delete(g);
+      if (l.length < ENGINE.minExposed || comparable(fam, g, known) - l.length < ENGINE.minExposed) { lists.delete(g); continue; }
+      // A food that (almost) only ever comes with a trigger already found
+      // can't be told from that trigger's own dose: it stays with it.
+      const nested = l.filter(i => found.some(lv => lv[i] >= 2)).length;
+      if (found.length && nested >= (1 - ENGINE.aliasFrac) * l.length) lists.delete(g);
     }
     return lists.size ? fam : null;
   };
@@ -475,6 +527,7 @@ export function trainModel(
       if (doses.length) refDoseGrams[name] = quantile(doses, ENGINE.refDoseQuantile);
       if (features[g].minGrams > 0) minGrams[name] = features[g].minGrams;
     }
+    expMeals.push(exp); expFeat.push(gBest);
     suspects.push({
       symptomClass: SYMPTOM_CLASSES[fam.c],
       groups: setGroups.map(g => features[g].group),
@@ -488,43 +541,118 @@ export function trainModel(
       nOtherFollowed: other.filter(i => fl[i]).length,
       refDoseGrams,
     });
-    // Later rounds leave out every meal with any amount of the suspect, not
-    // just the amount it was found at: a smaller dose can still cause some of
-    // the symptoms, and those would otherwise be pinned on whatever else is in
-    // that food (lemon juice in an egg mayonnaise).
+    // Later rounds compare meals within levels of the suspect: its amount in
+    // quarters (2-5; 6 = quick log, amount unknown), 1 = eaten within the hour
+    // of it, 0 = none. Otherwise whatever comes in fixed proportion with it
+    // (lemon juice in an egg mayonnaise) stands in for its dose, and any
+    // smaller dose's symptoms are pinned on that companion.
     const anyOf = setGroups.map(g => anyFeature.get(features[g].group) ?? g);
     for (const g of [...setGroups, ...anyOf]) excluded[fam.c].add(g);
-    suspectFeatures.push(setGroups);
-    // ...and what was eaten in the same sitting as it
-    const mask = new Uint8Array(eats.length);
+    const dose = (i: number) => setGroups.reduce((a, g) => a + (eats[i].exposures[features[g].group] ?? 0), 0);
+    const doses = fam.members.filter(i => !isQuick[i] && dose(i) > 0).map(dose).sort((a, b) => a - b);
+    const cuts = [0.25, 0.5, 0.75].map(q => quantile(doses, q));
+    const level = new Uint8Array(eats.length);
     for (let i = 0; i < eats.length; i++) {
-      if (inSet(i) || anyOf.some(g => has(i, g))) { mask[i] = 1; sameSitting(i, j => { mask[j] = 1; }); }
+      if (!anyOf.some(g => has(i, g))) continue;
+      const d = dose(i);
+      level[i] = isQuick[i] ? 6 : 2 + cuts.filter(cut => d > cut).length;
+      sameSitting(i, j => { if (!level[j]) level[j] = 1; });
     }
-    nearMasks.push({ c: fam.c, groups: setGroups.map(g => features[g].group), mask });
+    adjust.push({ c: fam.c, groups: setGroups.map(g => features[g].group), level });
+    // Its meals take a share of later reactions in proportion to how much
+    // more often symptoms follow them, so meals eaten hours before it aren't
+    // credited with its symptoms.
+    {
+      const rateIn = (exp.filter(i => fl[i]).length + 0.5) / (exp.length + 1);
+      const rateOut = (other.filter(i => fl[i]).length + 0.5) / (other.length + 1);
+      const rr = Math.min(5, Math.max(1, rateIn / rateOut));
+      const wt = weight[fam.c] ?? (weight[fam.c] = new Float32Array(eats.length).fill(1));
+      for (let i = 0; i < eats.length; i++) if (inSet(i)) wt[i] *= rr;
+      reattribute();
+    }
+  }
+
+  // A suspect found earlier that (almost) only ever comes with one found
+  // later was tested before that one was known. Test it again, comparing
+  // meals with and without it at the same level of the later one (and of the
+  // others). If that no longer beats chance, the two can't be told apart:
+  // report them as one, like aliases.
+  const holdsApart = (a: number): boolean => {
+    const c = adj[a].c, g = expFeat[a];
+    const members = fullMembers(c);
+    const list = members.filter(i => exposed[i].includes(g));
+    const fam: ClassFamily = { c, members, ...splitMembers(members, isQuick),
+      exposedLists: new Map([[g, list]]), ...stratify(c, new Set(suspects[a].groups)) };
+    const z = zScores(fam, obs[c], known).get(g) ?? 0;
+    if (!(z > 0)) return false;
+    let atLeast = 0;
+    for (const nc of nullCredits) if ((zScores(fam, nc[c], known).get(g) ?? 0) >= z) atLeast++;
+    return (1 + atLeast) / (1 + nShifts) <= ENGINE.alpha;
+  };
+  const adj = [...adjust];
+  for (let b = suspects.length - 1; b > 0; b--) {
+    for (let a = 0; a < b; a++) {
+      if (adj[a].c !== adj[b].c) continue;
+      const l = expMeals[a];
+      if (!l.length || l.filter(i => adj[b].level[i] >= 2).length < (1 - ENGINE.aliasFrac) * l.length) continue;
+      if (holdsApart(a)) continue;
+      const A = suspects[a], B = suspects[b];
+      suspects[b] = {
+        ...B,
+        groups: [...B.groups, ...A.groups], labels: [...B.labels, ...A.labels],
+        minGrams: { ...A.minGrams, ...B.minGrams }, refDoseGrams: { ...A.refDoseGrams, ...B.refDoseGrams },
+        pValue: Math.min(A.pValue, B.pValue),
+      };
+      suspects.splice(a, 1); adj.splice(a, 1); expMeals.splice(a, 1); expFeat.splice(a, 1);
+      b--; a--;
+    }
   }
 
   base.suspects = suspects;
-  finishChecks(nullCredits, excluded, suspects, nearMasks);
-  base.tests = suggestTests(eats, suspects, suspectFeatures, exposed, sameSitting, reactions);
+  finishChecks(nullCredits, excluded, suspects);
+  base.tests = suggestTests(foods, suspects, reactions);
   return base;
 }
 
-interface NearMask { c: number; groups: string[]; mask: Uint8Array }
+/** Foods logged within ENGINE.sittingMinutes of a sitting's first food, merged
+ * into one meal (amounts added). Quick logs and unscanned foods stay apart. */
+export function toSittings(foods: EatEvent[]): EatEvent[] {
+  const out: EatEvent[] = [];
+  const win = ENGINE.sittingMinutes * 60_000;
+  let cur: EatEvent | null = null;
+  for (const e of foods) {
+    const plain = !e.quick && !e.unscanned;
+    if (cur && plain && e.timestamp - cur.timestamp <= win) {
+      const exposures = { ...cur.exposures };
+      for (const [g, v] of Object.entries(e.exposures)) exposures[g] = (exposures[g] ?? 0) + v;
+      cur = { ...cur, productName: `${cur.productName} + ${e.productName}`, portionGrams: cur.portionGrams + e.portionGrams, exposures };
+      out[out.length - 1] = cur;
+    } else {
+      out.push(e);
+      cur = plain ? e : null;
+    }
+  }
+  return out;
+}
+
+interface Adjustment { c: number; groups: string[]; level: Uint8Array }
 
 /** Tests that would help the logs tell a suspect from what it's eaten with. */
-function suggestTests(
-  eats: EatEvent[], suspects: Suspect[], suspectFeatures: number[][], exposed: number[][],
-  sameSitting: (i: number, cb: (j: number) => void) => void, reactions: ReactionEvent[],
-): TestSuggestion[] {
+function suggestTests(eats: EatEvent[], suspects: Suspect[], reactions: ReactionEvent[]): TestSuggestion[] {
   const out: TestSuggestion[] = [];
+  const times = eats.map(e => e.timestamp);
+  const sitWin = ENGINE.sittingMinutes * 60_000;
+  const sameSitting = (i: number, cb: (j: number) => void) => {
+    for (let j = i - 1; j >= 0 && times[i] - times[j] <= sitWin; j--) cb(j);
+    for (let j = i + 1; j < eats.length && times[j] - times[i] <= sitWin; j++) cb(j);
+  };
   const allSuspectGroups = new Set(suspects.flatMap(s => s.groups));
-  suspects.forEach((s, si) => {
-    const feats = suspectFeatures[si];
+  suspects.forEach(s => {
     const severe = reactions.some(r => r.severity === 3 && CLASS_OF[r.symptom] === s.symptomClass);
     const base = { symptomClass: s.symptomClass, suspectGroups: s.groups, suspectLabels: s.labels, severe };
     if (s.groups.length > 1) out.push({ kind: 'aliased', ...base });
 
-    const inS = (i: number) => feats.some(f => exposed[i].includes(f));
+    const inS = (i: number) => s.groups.some(g => (eats[i].exposures[g] ?? 0) > 0);
     // co-eaten foods: scanned, with none of any suspect's groups
     const eligible = (j: number) => {
       const e = eats[j];

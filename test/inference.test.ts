@@ -149,7 +149,7 @@ const model = trainModel(planted.eats, planted.reactions);
   check('named milk: strongest for gut symptoms', by('milk').best?.symptomClass === 'gi');
   check('named corn: not supported', by('corn').verdict !== 'supported', by('corn').verdict);
   check('named gluten (eaten with milk): not supported', by('gluten').verdict !== 'supported', by('gluten').verdict);
-  check('named gluten: milk meals left out of its comparison', !!by('gluten').best?.leftOut?.includes('Milk / dairy'), by('gluten').best?.leftOut?.join(','));
+  check('named gluten: compared apart for milk', !!by('gluten').best?.adjustedFor?.includes('Milk / dairy'), by('gluten').best?.adjustedFor?.join(','));
   check('never-eaten peanut: too few meals', by('peanut').verdict === 'too-few' && by('peanut').nExposed === 0);
   const early = trainModel(planted.eats.slice(0, 20), planted.reactions.slice(0, 2), [], ['milk']);
   check('not ready: check says so', early.checks[0]?.verdict === 'not-ready');
