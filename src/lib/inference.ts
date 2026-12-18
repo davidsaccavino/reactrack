@@ -623,9 +623,7 @@ export function toSittings(foods: EatEvent[]): EatEvent[] {
   for (const e of foods) {
     const plain = !e.quick && !e.unscanned;
     if (cur && plain && e.timestamp - cur.timestamp <= win) {
-      const exposures = { ...cur.exposures };
-      for (const [g, v] of Object.entries(e.exposures)) exposures[g] = (exposures[g] ?? 0) + v;
-      cur = { ...cur, productName: `${cur.productName} + ${e.productName}`, portionGrams: cur.portionGrams + e.portionGrams, exposures };
+      cur = mergeSitting(cur, e);
       out[out.length - 1] = cur;
     } else {
       out.push(e);
@@ -633,6 +631,12 @@ export function toSittings(foods: EatEvent[]): EatEvent[] {
     }
   }
   return out;
+}
+
+function mergeSitting(a: EatEvent, e: EatEvent): EatEvent {
+  const exposures: Record<string, number> = { ...a.exposures };
+  for (const [g, v] of Object.entries(e.exposures)) exposures[g] = (exposures[g] ?? 0) + v;
+  return { ...a, productName: `${a.productName} + ${e.productName}`, portionGrams: a.portionGrams + e.portionGrams, exposures };
 }
 
 interface Adjustment { c: number; groups: string[]; level: Uint8Array }
