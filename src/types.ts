@@ -207,7 +207,13 @@ export interface ClassLikelihoods {
   foods: FoodChance[];       // foods with a chance of at least 2%, highest first
   // The fitted model, for predicting a meal: features (a group in any amount,
   // or in at least minGrams) and posterior samples [base log-odds, effect per feature...].
-  posterior?: { features: { group: string; minGrams: number }[]; samples: number[][] };
+  posterior?: {
+    features: { group: string; minGrams: number }[];
+    samples: number[][];
+    // share of meals without any food it links that were followed by a symptom
+    // of this kind in its usual window (symptoms from other meals and other causes included)
+    usual?: number;
+  };
 }
 
 /** How long after eating this person's symptoms of one kind start, learned
@@ -276,4 +282,14 @@ export interface RiskAssessment {
   // groups in this product that belong to a suspect, with the grams in this portion
   matches: { group: string; label: string; grams: number; refGrams?: number; suspect: Suspect; partOfTotal?: boolean }[];
   readiness: ModelState['readiness'];
+  // From the all-foods model: the chance of each kind of symptom after this
+  // portion, with a likely range, beside the chance after a meal without any
+  // of the foods it links (on an ordinary day). Only kinds this product moves.
+  predictions?: RiskPrediction[];
+}
+
+export interface RiskPrediction {
+  symptomClass: SymptomClass;
+  mid: number; lo: number; hi: number;   // chance after this portion (middle, likely range)
+  usual: number;                         // chance after a meal with none of the linked foods
 }

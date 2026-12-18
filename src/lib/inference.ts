@@ -40,7 +40,7 @@
 import type {
   ClassLikelihoods, FoodChance,
   EatEvent, ReactionEvent, CheckIn, ModelState, Suspect, GroupSummary,
-  RiskAssessment, Product, SymptomClass, GroupCheck, ClassCounts, TestSuggestion, SymptomKey, Timing,
+  RiskAssessment, RiskPrediction, Product, SymptomClass, GroupCheck, ClassCounts, TestSuggestion, SymptomKey, Timing,
 } from '../types';
 import { symptomDef, CLASS_OF, SYMPTOM_CLASSES, OTHER_CAUSES } from '../types';
 import { GROUP_LABEL } from './triggers';
@@ -48,12 +48,14 @@ import { exposuresForPortion } from './off';
 import { fmtGrams } from './format';
 import { rateDifference, rateRatio, trendZ } from './stats';
 import { fitBayes } from './bayes';
+import { mealFeatures, riskSamples, chanceAfter, spread } from './predict';
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
 
 export const ENGINE = {
   alpha: 0.05,
+  riskShown: 0.05,       // show a scan-time chance only when its likely range reaches this far above the usual
   minDoseMeals: 4,        // meals needed at each of the three amounts to compare them
   doseTrendZ: 1.645,      // one-sided 95% for "more of it, more often"
   minDays: 20,            // circular day shifts give (days - 1) nulls; 20 days is the least that can reach p <= 0.05
@@ -776,8 +778,13 @@ function trainCore(
         let t = 0; for (let r = 0; r < rows.length; r++) t += timeEff(smp, r);
         return [smp[0] + t / Math.max(1, rows.length), ...keepCols.map(j => smp[q + j])].map(v => Math.round(v * 1000) / 1000);
       });
+      // the usual rate: meals with none of the foods it gives a real chance
+      const linked = new Set(foods.filter(f => f.p >= 0.2).map(f => f.group));
+      const plainRows = rows.filter(i => !exposed[i].some(f => linked.has(features[f].group)));
+      const usual = plainRows.length ? plainRows.reduce((a, i) => a + followed[c][i], 0) / plainRows.length : undefined;
       out.push({ symptomClass: cls, meals: rows.length, foods,
-        posterior: { features: keepCols.map(j => ({ group: features[cols[j]].group, minGrams: features[cols[j]].minGrams })), samples } });
+        posterior: { features: keepCols.map(j => ({ group: features[cols[j]].group, minGrams: features[cols[j]].minGrams })), samples,
+          ...(usual != null ? { usual: Math.round(usual * 1000) / 1000 } : {}) } });
       for (const s of base.suspects) if (s.symptomClass === cls) s.probability = judge(s.groups).p;
     });
     base.likelihoods = out;
@@ -985,6 +992,24 @@ function suggestTests(eats: EatEvent[], suspects: Suspect[], reactions: Reaction
 type Match = RiskAssessment['matches'][number];
 
 export function scoreProduct(model: ModelState, product: Product, portionGrams: number): RiskAssessment {
+  const out = scoreProductCore(model, product, portionGrams);
+  if (out.status !== 'ok' || !model.likelihoods?.length) return out;
+  const exposures = exposuresForPortion(product, portionGrams);
+  const predictions: RiskPrediction[] = [];
+  for (const l of model.likelihoods) {
+    if (!l.posterior?.samples.length) continue;
+    const on = mealFeatures(l.posterior, exposures);
+    if (!on.length) continue;
+    const s = spread(chanceAfter(l.posterior, on));
+    const usual = l.posterior.usual ?? spread(riskSamples(l.posterior, [])).mid;
+    if (s.hi < usual + ENGINE.riskShown) continue; // makes no real difference
+    predictions.push({ symptomClass: l.symptomClass, ...s, usual });
+  }
+  predictions.sort((a, b) => b.mid - a.mid);
+  return predictions.length ? { ...out, predictions } : out;
+}
+
+function scoreProductCore(model: ModelState, product: Product, portionGrams: number): RiskAssessment {
   const readiness = model.readiness;
   if (!model.ready) return { status: 'insufficient-data', matches: [], readiness };
 
