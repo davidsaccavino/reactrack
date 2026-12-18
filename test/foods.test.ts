@@ -8,10 +8,11 @@ import { buildFoodFile, datasetFromJson, portionsOf, splitLeadingAmount, nutrien
 import {
   amountText, buildIndex, decodeFoods, defaultAmount, fmtAmount, foodMeal, gramsFor, measures, parseAmount,
   personalBoost, pluralUnit, recipeItem, recipeMeal, recipeTotals, searchFoods, OZ, type GenericFood,
+  foodExposures, roughGroups, roughOf, upgradeFoodMeal,
 } from '../src/lib/foods';
 import { mealNutrients } from '../src/lib/nutrition';
 import { parseBundle } from '../src/db';
-import { trainModel } from '../src/lib/inference';
+import { trainModel, dayKey } from '../src/lib/inference';
 import { MAPPING_VERSION } from '../src/lib/triggers';
 import { BASE, simulate, mulberry } from './sim/simulate';
 import type { EatEvent, Recipe } from '../src/types';
@@ -197,7 +198,7 @@ const food = (id: string, name: string, extra: Partial<GenericFood> = {}): Gener
   check('meal grams', m.portionGrams === 366);
   check('meal nutrients from grams', m.nutrition!.kcal === 223 && m.nutrition!.protein === 11.7, JSON.stringify(m.nutrition));
   check('daily totals read the meal\'s nutrients', mealNutrients(m, undefined)?.kcal === 223);
-  check('meal counts like a quick log for milk', m.quick === true && m.exposures.milk === 1 && !m.absent && !m.unscanned);
+  check('meal counts by its grams, like a scanned product', !m.quick && m.exposures.milk === 366 && !m.absent && !m.unscanned && !m.food?.rough, JSON.stringify(m.exposures));
   check('meal keeps the food and amount', m.food?.source === 'usda' && m.food.id === '1077' && m.food.amount === 1.5 && m.food.unit === 'cup');
   check('last amount is preselected', JSON.stringify(defaultAmount(milk, [m], 'kg')) === JSON.stringify({ amount: 1.5, unit: 'cup' }));
 
@@ -208,7 +209,25 @@ const food = (id: string, name: string, extra: Partial<GenericFood> = {}): Gener
   const recipe: Recipe & { id: number } = { id: 5, name: 'Milk and toast', servings: 2, items, createdAt: 0 };
   const rm = recipeMeal(recipe, 1, 2000);
   check('one of two servings is half the recipe', rm.portionGrams === 172 && Math.abs(rm.nutrition!.kcal - tot.nutrition.kcal / 2) <= 1, JSON.stringify(rm.nutrition));
-  check('saved meal counts for both groups', rm.exposures.milk === 1 && rm.exposures.gluten === 1 && rm.quick === true && rm.food?.source === 'recipe');
+  check('saved meal counts both groups by grams', Math.abs(rm.exposures.milk - 122) < 0.2 && Math.abs(rm.exposures.gluten - 50) < 0.2 && !rm.quick && rm.food?.source === 'recipe', JSON.stringify(rm.exposures));
+  check('saved meal of whole foods has no rough groups', JSON.stringify(rm.food?.rough) === '[]');
+
+  // mixed foods matched by name: the file says "all gluten, all garlic"
+  const garlicBread = food('3', 'Garlic bread, frozen', { per100: { kcal: 350 }, portions: [{ unit: 'slice', grams: 30 }], groups: { garlic: 1, gluten: 1, milk: 0.2 } });
+  check('rough groups: two or more at 100%', JSON.stringify(roughGroups(garlicBread.groups)) === '["garlic","gluten"]'
+    && roughGroups(milk.groups).length === 0 && roughGroups({ gluten: 0.4, milk: 0.4 }).length === 0);
+  const gb = foodMeal(garlicBread, 2, 'slice', 3000);
+  check('a rough food keeps which groups are guesses', JSON.stringify(gb.food?.rough) === '["garlic","gluten"]' && gb.exposures.milk === 12);
+  const rg = recipeMeal({ id: 6, name: 'Bread and milk', servings: 1, items: [recipeItem(garlicBread, 1, 'slice'), recipeItem(milk, 1, 'cup')], createdAt: 0 }, 1, 4000);
+  check('a saved meal with a rough food carries its rough groups', JSON.stringify(rg.food?.rough) === '["garlic","gluten"]');
+
+  // meals saved before the engine read grams (stored like a quick log) are brought up to date
+  const old: EatEvent = { ...m, quick: true, exposures: { milk: 1 } };
+  const up = upgradeFoodMeal(old);
+  check('old food meal upgraded to grams', !up.quick && up.exposures.milk === 366 && up.food === old.food);
+  check('a quick log or scanned meal is left alone', upgradeFoodMeal({ ...old, food: undefined }).quick === true && upgradeFoodMeal(m) === m);
+  check('rough groups worked out for an old meal', JSON.stringify(roughOf({ ...gb, food: { ...gb.food!, rough: undefined } })) === '["garlic","gluten"]');
+  check('food exposures skip empty groups and round', JSON.stringify(foodExposures({ milk: 0.5, egg: 0 }, 101.1111)) === '{"milk":50.556}');
 
   // backups carry saved meals
   const base = { app: 'reactrack', version: 2, exportedAt: 0, products: [], eats: [m], reactions: [] };
@@ -219,19 +238,79 @@ const food = (id: string, name: string, extra: Partial<GenericFood> = {}): Gener
   check('backup rejects a broken saved meal', threw);
 }
 
-// ---------- engine unchanged ----------
-// A meal from the food list is read exactly like a quick log with the same groups.
+// ---------- the engine reads food-list meals by their grams ----------
+// Home cooking logged from the food list (with grams) in place of quick logs
+// (a nominal 1 g per picked group): each meal now also counts as free of the
+// groups it doesn't hold, so more meals are compared without the trigger.
 {
-  const sim = simulate(3, { ...BASE, trigger: 'milk', thresh: 5, scanProb: 0.5, logQuick: 'main', days: 40 });
-  const plain = sim.eats;
-  const withFoods: EatEvent[] = plain.map(e => e.quick
-    ? { ...e, barcode: 'usda:1', nutrition: { kcal: 300, protein: 10 }, food: { source: 'usda', id: '1', amount: 1, unit: 'cup', groups: Object.fromEntries(Object.keys(e.exposures).map(g => [g, 0.5])) } }
-    : e);
+  let foundQ = 0, foundF = 0, otherQ = 0, otherF = 0, same = 0;
+  for (let seed = 1; seed <= 8; seed++) {
+    const sim = simulate(seed, { ...BASE, trigger: 'milk', thresh: 5, scanProb: 0.5, logQuick: 'main', days: 40 });
+    // the same meals from the food list, as a 300 g plate
+    const withFoods: EatEvent[] = sim.eats.map(e => {
+      if (!e.quick) return e;
+      const groups = Object.fromEntries(Object.keys(e.exposures).map(g => [g, 0.2]));
+      return { ...e, quick: undefined, barcode: 'usda:1', portionGrams: 300, exposures: foodExposures(groups, 300),
+        food: { source: 'usda', id: '1', amount: 300, unit: 'g', groups } };
+    });
+    const a = trainModel(sim.eats, sim.reactions, sim.checkins);
+    const c = trainModel(withFoods, sim.reactions, sim.checkins);
+    const ma = a.suspects.find(x => x.groups.includes('milk')), mc = c.suspects.find(x => x.groups.includes('milk'));
+    if (ma) { foundQ++; otherQ += ma.nOther; }
+    if (mc) { foundF++; otherF += mc.nOther; }
+    // the same meals stored the old way (quick, 1 g) are read as food-list meals by grams
+    const old = withFoods.map(e => (e.food ? { ...e, quick: true, exposures: Object.fromEntries(Object.keys(e.exposures).map(g => [g, 1])) } : e));
+    const strip = (x: unknown) => JSON.stringify(x, (k, v) => (k === 'trainedAt' || k === 'computedAt' ? undefined : v));
+    if (strip(trainModel(old, sim.reactions, sim.checkins, [], { likelihoods: false }).suspects)
+      === strip(trainModel(withFoods, sim.reactions, sim.checkins, [], { likelihoods: false }).suspects)) same++;
+  }
+  check('milk still found with food-list meals', foundF >= foundQ, `quick ${foundQ}/8, food list ${foundF}/8`);
+  check('more meals compared without milk once food-list meals count against it', otherF > otherQ, `quick ${otherQ}, food list ${otherF}`);
+  check('meals saved the old way are read by grams', same === 8, `${same}/8`);
+}
+
+// ---------- food-list meals never count as free of additives ----------
+// USDA's records are standard recipes: a stir fry from the list says nothing
+// about MSG in the one that was eaten, so it isn't compared as MSG-free.
+{
+  let fewer = 0, both = 0;
+  for (let seed = 1; seed <= 8; seed++) {
+    const sim = simulate(seed, { ...BASE, trigger: 'msg', thresh: 0.1, scanProb: 1, days: 45, checkinProb: 0.9 });
+    const groups = { soy: 0.02, gluten: 0.03, garlic: 0.01, onion: 0.01, seed_oils: 0.03 };
+    const asFood: EatEvent[] = sim.eats.map(e => (e.barcode !== 'c8' ? e : { ...e, barcode: 'usda:9', portionGrams: 150,
+      exposures: foodExposures(groups, 150), food: { source: 'usda', id: '9', amount: 150, unit: 'g', groups } }));
+    const asScan = asFood.map(e => (e.food ? { ...e, food: undefined, barcode: 'x9' } : e));
+    const msgOf = (eats: EatEvent[]) => trainModel(eats, sim.reactions, sim.checkins, [], { likelihoods: false })
+      .suspects.find(x => x.groups.includes('msg'));
+    const a = msgOf(asScan), b = msgOf(asFood);
+    if (a && b) { both++; if (b.nOther < a.nOther) fewer++; }
+  }
+  check('food-list meals that list no MSG are not compared as MSG-free', both >= 6 && fewer === both, `${fewer} of ${both}`);
+}
+
+// ---------- fully logged days ----------
+// Days ticked "logged everything" let meals that list no trigger count as
+// free of it; a handful of ticks changes nothing.
+{
+  const sc = { ...BASE, trigger: 'milk', thresh: 5, scanProb: 0.8, checkinProb: 0.9, days: 45, bgPerDay: 0.2 };
+  let same = 0, found = 0, used = 0;
   const strip = (x: unknown) => JSON.stringify(x, (k, v) => (k === 'trainedAt' || k === 'computedAt' ? undefined : v));
-  const a = trainModel(plain, sim.reactions, sim.checkins);
-  const c = trainModel(withFoods, sim.reactions, sim.checkins);
-  check('engine results identical with food-list meals', strip(a.suspects) === strip(c.suspects),
-    `${a.suspects.map(s => s.groups?.join('+')).join(', ')}`);
+  for (let seed = 1; seed <= 10; seed++) {
+    const sim = simulate(seed, sc);
+    const perDay = new Map<string, number>();
+    for (const e of sim.eats) perDay.set(dayKey(e.timestamp), (perDay.get(dayKey(e.timestamp)) ?? 0) + 1);
+    const few = sim.checkins.map((c, k) => (k < 3 ? { ...c, allFood: true } : c));
+    const many = sim.checkins.map(c => ({ ...c, allFood: (perDay.get(c.day) ?? 0) >= sc.mealsPerDay }));
+    const base = trainModel(sim.eats, sim.reactions, sim.checkins, [], { likelihoods: false });
+    const f = trainModel(sim.eats, sim.reactions, few, [], { likelihoods: false });
+    const m = trainModel(sim.eats, sim.reactions, many, [], { likelihoods: false });
+    if (f.nFullDays === 0 && strip(f.suspects) === strip(base.suspects)) same++;
+    if ((m.nFullDays ?? 0) > 0) used++;
+    if (m.suspects.some(x => x.groups.includes('milk'))) found++;
+  }
+  check('three ticked days change nothing', same === 10, `${same}/10`);
+  check('enough ticked days are used', used === 10, `${used}/10`);
+  check('the trigger is still found with fully logged days', found >= 8, `${found}/10`);
 }
 
 // ---------- the bundled food file (built in CI from USDA's own files) ----------

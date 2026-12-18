@@ -35,7 +35,17 @@
 //
 // 5. Quick-logged meals (picked ingredients, amounts unknown) count as
 //    containing what was picked. They count as free of everything else only
-//    when the user said the list is complete, and never feed a dose.
+//    when the user said the list is complete, and never feed a dose. Meals
+//    from the food search count by their grams, like scanned products, but
+//    never as free of an additive (MSG, sweeteners, gums...): USDA's records
+//    are standard recipes and don't say what a restaurant or brand added.
+//
+// 6. Fully logged days. Once the person ticks "I logged everything I ate
+//    today" often enough, a meal on a day without the tick still counts for
+//    what it holds, by amount, but not as free of anything: a food left
+//    unlogged that day (a forgotten scan, a snack) could have been in it or
+//    beside it. "Without it" comparisons then come from fully logged days
+//    (and from days before the first tick, as with check-ins).
 
 import type {
   ClassLikelihoods, FoodChance,
@@ -45,6 +55,7 @@ import type {
 import { symptomDef, CLASS_OF, SYMPTOM_CLASSES, OTHER_CAUSES } from '../types';
 import { GROUP_LABEL } from './triggers';
 import { exposuresForPortion } from './off';
+import { ADDITIVE_GROUPS, roughOf, upgradeFoodMeal } from './foods';
 import { fmtGrams } from './format';
 import { rateDifference, rateRatio, trendZ } from './stats';
 import { fitBayes } from './bayes';
@@ -75,6 +86,9 @@ export const ENGINE = {
   unlikelyMaxDiff: 0.15,  // "probably not": at most 15 points more symptoms after it (95% upper end)...
   unlikelyMaxRatio: 2,    // ...and at most twice as often
   sittingMinutes: 60,     // meals this close to a suspect's meal count as the same sitting
+  // "I logged everything" days: read only once the person uses the box this much
+  fullDaysMin: 7,         // ticked days
+  fullDaysShare: 0.3,     // ...out of the checked-in days since the first tick
   // Suggesting a test for a food eaten alongside a suspect:
   testMinTogether: 3,     // sittings with both
   testTogetherFrac: 0.6,  // ...out of all the times the food was eaten
@@ -184,15 +198,15 @@ interface ClassFamily {
   c: number;
   members: number[];                   // meals in this class's analysis set (after conditioning)
   plain: number[];                     // members whose content is fully known
-  quick: number[];                     // quick-logged members (known only for some features)
+  quick: number[];                     // quick-logged members, and meals on days not fully logged (known only for some features)
   exposedLists: Map<number, number[]>; // eligible group -> member meals exposing it
   stratum: Uint8Array;                 // per meal: the comparison stratum it falls in
   nStrata: number;
 }
 
-function splitMembers(members: number[], isQuick: Uint8Array) {
+function splitMembers(members: number[], partly: Uint8Array) {
   const plain: number[] = [], quick: number[] = [];
-  for (const i of members) (isQuick[i] ? quick : plain).push(i);
+  for (const i of members) (partly[i] ? quick : plain).push(i);
   return { plain, quick };
 }
 
@@ -264,7 +278,11 @@ function trainCore(
   eatsIn: EatEvent[], reactionsIn: ReactionEvent[], checkins: CheckIn[],
   checkGroups: string[], windows?: Partial<Record<SymptomKey, [number, number]>>,
 ): { state: ModelState; addLikelihoods: () => void } {
-  const foods = [...eatsIn].sort((a, b) => a.timestamp - b.timestamp);
+  const foods = [...eatsIn].sort((a, b) => a.timestamp - b.timestamp).map(upgradeFoodMeal).map(e => {
+    if (!e.food) return e;
+    const rough = roughOf(e);
+    return { ...e, openAdditives: true, ...(rough.length ? { rough } : {}) };
+  });
   // The unit of analysis is the sitting, not the single food: foods eaten
   // together share one outcome, and counting them one by one would spread
   // each symptom over everything on the plate.
@@ -284,6 +302,23 @@ function trainCore(
     observedDay(dayKey(t)) && observedDay(dayKey(t + ENGINE.coverageHours * HOUR));
   const analysed = Uint8Array.from(eats.map(e => (!e.unscanned && isObserved(e.timestamp) ? 1 : 0)));
   const isQuick = Uint8Array.from(eats.map(e => (e.quick && !e.unscanned ? 1 : 0)));
+  // meal i may hold something it doesn't list (a quick log, or a food-list
+  // meal, whose additives aren't known)
+  const stratumOpen = (i: number) => !!isQuick[i] || !!eats[i].openAdditives;
+  // the amount of `group` in meal i isn't known (a quick log, or a rough guess)
+  const noAmt = (i: number, group: string) => !!isQuick[i] || !!eats[i].rough?.includes(group);
+
+  // --- fully logged days ---
+  const fullDays = new Set(checkins.filter(c => c.allFood && !illDay(c.day)).map(c => c.day));
+  const firstFull = fullDays.size ? [...fullDays].sort()[0] : undefined;
+  const checkedSince = firstFull === undefined ? 0 : [...checkinDays].filter(d => d >= firstFull).length;
+  const usesFull = firstFull !== undefined && fullDays.size >= ENGINE.fullDaysMin
+    && fullDays.size >= ENGINE.fullDaysShare * checkedSince;
+  const completeDay = (d: string) => !usesFull || d < firstFull! || fullDays.has(d);
+  // known to hold what was logged, but not to be free of anything else
+  const partial = Uint8Array.from(eats.map(e => (completeDay(dayKey(e.timestamp))
+    && completeDay(dayKey(e.timestamp + ENGINE.coverageHours * HOUR)) ? 0 : 1)));
+  const partly = Uint8Array.from(eats.map((e, i) => isQuick[i] | partial[i] | (e.rough?.length || e.openAdditives ? 1 : 0)));
   const nAnalysed = analysed.reduce((a, b) => a + b, 0);
   const legacyDays = new Set(eats.map(e => dayKey(e.timestamp))
     .filter(d => firstCheckin === undefined || d < firstCheckin)).size;
@@ -309,7 +344,7 @@ function trainCore(
   for (const g of [...groupNames, ...Object.keys(loads.values)]) {
     const isLoad = g in loads.values;
     if (!isLoad) features.push({ group: g, minGrams: 0 });
-    const doses = eats.map((_, i) => i).filter(i => analysed[i] && !isQuick[i] && amt(i, g) > 0)
+    const doses = eats.map((_, i) => i).filter(i => analysed[i] && !noAmt(i, g) && amt(i, g) > 0)
       .map(i => amt(i, g)).sort((a, b) => a - b);
     if (doses.length >= 2 * ENGINE.minExposed) {
       const cut = doses[Math.floor(doses.length / 2)];
@@ -322,17 +357,23 @@ function trainCore(
   const exposed: number[][] = eats.map((_, i) => {
     const out: number[] = [];
     features.forEach((f, fi) => {
-      if (isQuick[i] && f.minGrams > 0) return; // amount unknown
+      if (f.minGrams > 0 && noAmt(i, f.group)) return; // amount unknown
       const d = amt(i, f.group); if (d > 0 && d >= f.minGrams) out.push(fi);
     });
     return out;
   });
   // Whether a meal can be counted on a feature at all (exposed or not).
   const known: KnownFn = (i, f) => {
-    if (!isQuick[i]) return true;
+    if (!partly[i]) return true;
     if (exposed[i].includes(f)) return true;
-    // free of the groups the person ruled out; the amount of a picked one is unknown
-    return !!eats[i].absent?.includes(features[f].group);
+    const g = features[f].group;
+    // quick log: free of the groups the person ruled out; the amount of a picked one is unknown
+    if (isQuick[i]) return !partial[i] && !!eats[i].absent?.includes(g);
+    if (partial[i]) return false;
+    // a food from the food list: its additives aren't known
+    if (eats[i].openAdditives && ADDITIVE_GROUPS.has(g)) return false;
+    // a rough guess: what it holds is known, only not how much of its rough groups
+    return !(features[f].minGrams > 0 && !!eats[i].rough?.includes(g));
   };
   // Meals eaten in the same sitting as meal i (within ENGINE.sittingMinutes, either side).
   const sitWin = ENGINE.sittingMinutes * 60_000;
@@ -403,7 +444,7 @@ function trainCore(
   const base: ModelState = {
     trainedAt: Date.now(), ready, readiness,
     nEats: eats.length, nAnalysed, nReactions: reactions.length,
-    nCheckinDays: checkinDays.size, legacyDays, nPermutations: 0,
+    nCheckinDays: checkinDays.size, nFullDays: usesFull ? fullDays.size : 0, legacyDays, nPermutations: 0,
     suspects: [], groups, checks: [], tests: [],
   };
 
@@ -424,8 +465,9 @@ function trainCore(
       const own = new Set(found.filter(f => f.symptomClass === cls && f.groups.includes(g)).flatMap(f => f.groups));
       own.add(g);
       const ex = [...excludedBy[c]].filter(x => !own.has(features[x].group));
-      // a quick-logged meal that may hold one of those suspects can't be placed in a stratum
-      const members = ex.length ? analysedIdx.filter(i => !isQuick[i] || ex.every(x => known(i, x))) : analysedIdx;
+      // a quick-logged meal, or a food-list meal, that may hold one of those
+      // suspects can't be placed in a stratum
+      const members = ex.length ? analysedIdx.filter(i => !stratumOpen(i) || ex.every(x => known(i, x))) : analysedIdx;
       const list = gi === undefined ? [] : members.filter(i => exposed[i].includes(gi));
       const inList = new Set(list);
       const other = gi === undefined ? members : members.filter(i => !inList.has(i) && known(i, gi));
@@ -437,7 +479,7 @@ function trainCore(
         ...(ex.length ? { adjustedFor: [...new Set(ex.map(x => groupLabel(features[x].group)))] } : {}),
       });
       if (gi !== undefined && list.length >= ENGINE.minExposed && other.length >= ENGINE.minExposed) {
-        fams.push({ c, members, ...splitMembers(members, isQuick), exposedLists: new Map([[gi, list]]), ...stratify(c, own) });
+        fams.push({ c, members, ...splitMembers(members, partly), exposedLists: new Map([[gi, list]]), ...stratify(c, own) });
       }
     });
     const n = gi === undefined ? 0 : analysedIdx.filter(i => exposed[i].includes(gi)).length;
@@ -510,11 +552,12 @@ function trainCore(
   const suspects: Suspect[] = [];
   const expMeals: number[][] = [];  // each suspect's meals, in its round
   const expFeat: number[] = [];     // ...and the feature that won it
-  // a quick-logged meal that may contain a found suspect can't be placed in a stratum
+  // a quick-logged meal, or a food-list meal (its additives aren't known),
+  // that may contain a found suspect can't be placed in a stratum
   const fullMembers = (c: number) => {
     const m: number[] = [];
     for (let i = 0; i < eats.length; i++)
-      if (analysed[i] && (!isQuick[i] || [...excluded[c]].every(g => known(i, g)))) m.push(i);
+      if (analysed[i] && (!stratumOpen(i) || [...excluded[c]].every(g => known(i, g)))) m.push(i);
     return m;
   };
 
@@ -526,7 +569,7 @@ function trainCore(
       if (excluded[c].has(g)) continue;
       let l = lists.get(g); if (!l) lists.set(g, (l = [])); l.push(i);
     }
-    const fam: ClassFamily = { c, members, ...splitMembers(members, isQuick), exposedLists: lists, ...stratify(c, new Set()) };
+    const fam: ClassFamily = { c, members, ...splitMembers(members, partly), exposedLists: lists, ...stratify(c, new Set()) };
     const found = adjust.filter(a => a.c === c).map(a => a.level);
     for (const [g, l] of lists) {
       if (l.length < ENGINE.minExposed || comparable(fam, g, known) - l.length < ENGINE.minExposed) { lists.delete(g); continue; }
@@ -581,7 +624,7 @@ function trainCore(
     const minGrams: Record<string, number> = {};
     for (const g of setGroups) {
       const name = features[g].group;
-      const doses = exp.filter(i => fl[i] && has(i, g) && !isQuick[i])
+      const doses = exp.filter(i => fl[i] && has(i, g) && !noAmt(i, name))
         .map(i => amt(i, name)).sort((a, b) => a - b);
       if (doses.length) refDoseGrams[name] = quantile(doses, ENGINE.refDoseQuantile);
       if (features[g].minGrams > 0) minGrams[name] = features[g].minGrams;
@@ -608,13 +651,14 @@ function trainCore(
     const anyOf = setGroups.map(g => anyFeature.get(features[g].group) ?? g);
     for (const g of [...setGroups, ...anyOf]) excluded[fam.c].add(g);
     const dose = (i: number) => setGroups.reduce((a, g) => a + amt(i, features[g].group), 0);
-    const doses = fam.members.filter(i => !isQuick[i] && dose(i) > 0).map(dose).sort((a, b) => a - b);
+    const unknownDose = (i: number) => setGroups.some(g => noAmt(i, features[g].group));
+    const doses = fam.members.filter(i => !unknownDose(i) && dose(i) > 0).map(dose).sort((a, b) => a - b);
     const cuts = [0.25, 0.5, 0.75].map(q => quantile(doses, q));
     const level = new Uint8Array(eats.length);
     for (let i = 0; i < eats.length; i++) {
       if (!anyOf.some(g => has(i, g))) continue;
       const d = dose(i);
-      level[i] = isQuick[i] ? 6 : 2 + cuts.filter(cut => d > cut).length;
+      level[i] = unknownDose(i) ? 6 : 2 + cuts.filter(cut => d > cut).length;
       sameSitting(i, j => { if (!level[j]) level[j] = 1; });
     }
     adjust.push({ c: fam.c, groups: setGroups.map(g => features[g].group), level });
@@ -640,7 +684,7 @@ function trainCore(
     const c = adj[a].c, g = expFeat[a];
     const members = fullMembers(c);
     const list = members.filter(i => exposed[i].includes(g));
-    const fam: ClassFamily = { c, members, ...splitMembers(members, isQuick),
+    const fam: ClassFamily = { c, members, ...splitMembers(members, partly),
       exposedLists: new Map([[g, list]]), ...stratify(c, new Set(suspects[a].groups)) };
     const z = zScores(fam, obs[c], known).get(g) ?? 0;
     if (!(z > 0)) return false;
@@ -676,7 +720,7 @@ function trainCore(
     const fl = followed[SYMPTOM_CLASSES.indexOf(sus.symptomClass)];
     const amount = (i: number) => sus.groups.reduce((a, g) => a + amt(i, g), 0);
     const meals = expMeals[k];
-    const scannedMeals = meals.filter(i => !isQuick[i] && amount(i) > 0);
+    const scannedMeals = meals.filter(i => !sus.groups.some(g => noAmt(i, g)) && amount(i) > 0);
     const scanned = scannedMeals.map(amount).sort((a, b) => a - b);
     const cuts: [number, number] = [quantile(scanned, 1 / 3), quantile(scanned, 2 / 3)];
     const count = (lvl: (i: number) => number) => {
@@ -689,7 +733,7 @@ function trainCore(
       return steps.every(st => st.meals >= ENGINE.minDoseMeals) ? steps : null;
     };
     const byAmount = cuts[0] < cuts[1]
-      ? count(i => (isQuick[i] || !(amount(i) > 0) ? -1 : cuts.filter(c => amount(i) > c).length)) : null;
+      ? count(i => (sus.groups.some(g => noAmt(i, g)) || !(amount(i) > 0) ? -1 : cuts.filter(c => amount(i) > c).length)) : null;
     const bySize = byAmount ? null : count(i => {
       const size = isQuick[i] ? eats[i].size : undefined;
       return size === 'small' ? 0 : size === 'normal' ? 1 : size === 'large' ? 2 : -1;
@@ -903,7 +947,11 @@ export function toSittings(foods: EatEvent[]): EatEvent[] {
 function mergeSitting(a: EatEvent, e: EatEvent): EatEvent {
   const exposures: Record<string, number> = { ...a.exposures };
   for (const [g, v] of Object.entries(e.exposures)) exposures[g] = (exposures[g] ?? 0) + v;
-  return { ...a, productName: `${a.productName} + ${e.productName}`, portionGrams: a.portionGrams + e.portionGrams, exposures };
+  const rough = [...new Set([...(a.rough ?? []), ...(e.rough ?? [])])];
+  return {
+    ...a, productName: `${a.productName} + ${e.productName}`, portionGrams: a.portionGrams + e.portionGrams, exposures,
+    ...(rough.length ? { rough } : {}), ...(a.openAdditives || e.openAdditives ? { openAdditives: true } : {}),
+  };
 }
 
 interface Adjustment { c: number; groups: string[]; level: Uint8Array }
@@ -920,13 +968,15 @@ interface Adjustment { c: number; groups: string[]; level: Uint8Array }
 export function loadTotals(eats: EatEvent[], isQuick: Uint8Array): { values: Record<string, Float64Array>; scale: Record<string, number> } {
   const scale: Record<string, number> = {};
   for (const g of [...LOAD.fodmap, LOAD.histamine]) {
-    const d = eats.filter((e, i) => !isQuick[i] && !e.unscanned && (e.exposures[g] ?? 0) > 0)
+    const d = eats.filter((e, i) => !isQuick[i] && !e.unscanned && !e.rough?.includes(g) && (e.exposures[g] ?? 0) > 0)
       .map(e => e.exposures[g]).sort((a, b) => a - b);
     if (d.length) scale[g] = d[Math.floor(d.length / 2)];
   }
+  // a group whose amount is only a rough guess adds nothing
+  const gr = (e: EatEvent, g: string) => (e.rough?.includes(g) ? 0 : (e.exposures[g] ?? 0));
   const own = (e: EatEvent, key: string) => key === LOAD_KEYS.histamine
-    ? (e.exposures[LOAD.histamine] ?? 0)
-    : LOAD.fodmap.reduce((a, g) => a + (scale[g] ? (e.exposures[g] ?? 0) / scale[g] : 0), 0);
+    ? gr(e, LOAD.histamine)
+    : LOAD.fodmap.reduce((a, g) => a + (scale[g] ? gr(e, g) / scale[g] : 0), 0);
   const values: Record<string, Float64Array> = {};
   const win = LOAD.hours * HOUR;
   for (const key of Object.values(LOAD_KEYS)) {
