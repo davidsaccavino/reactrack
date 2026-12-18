@@ -4,7 +4,7 @@
 // Target T = E + r x 7,700 / 7 kcal a day, for a goal rate r in kg a week.
 // Guardrails: loss capped at 1% of trend weight a week and gain at 0.5%; the
 // target never goes below the estimated resting rate; a weekly change is capped
-// at 150 kcal unless the person resets the goal.
+// at 250 kcal unless the person resets the goal.
 
 import {
   KCAL_PER_KG, dayNumber, estimateExpenditure, restingRate, weightTrend,
@@ -13,14 +13,14 @@ import {
 
 export const MAX_LOSS_SHARE = 0.01;   // of trend weight a week
 export const MAX_GAIN_SHARE = 0.005;
-export const MAX_WEEKLY_CHANGE = 150; // kcal
+export const MAX_WEEKLY_CHANGE = 250; // kcal
 
 /** The person's goal. Stored with the nutrition settings. */
 export interface Goal {
   rateKgPerWeek: number;      // negative to lose, 0 to keep weight steady
   proteinPerKg: number;       // grams of protein per kg of trend weight
   fatShare: number;           // share of calories from fat (0.2 to 0.4)
-  since: string;              // YYYY-MM-DD: set or last reset; the 150 kcal cap starts again here
+  since: string;              // YYYY-MM-DD: set or last reset; the 250 kcal cap starts again here
 }
 
 const finite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
@@ -66,7 +66,7 @@ export interface Target extends Macros {
 /**
  * The target on `today`: once a week, on the expenditure estimate's update
  * days, set T from that week's estimate and trend weight, inside the
- * guardrails. The 150 kcal cap on weekly change starts again from `goal.since`.
+ * guardrails. The 250 kcal cap on weekly change starts again from `goal.since`.
  */
 export function computeTarget(
   profile: BodyProfile, goal: Goal, weights: readonly WeightEntry[], intakeByFullDay: ReadonlyMap<number, number>, today: number,
@@ -123,5 +123,5 @@ export const LIMIT_TEXT: Record<Limit, string> = {
   loss_rate: 'Your goal rate is above 1% of your weight a week, so the target aims for 1%.',
   gain_rate: 'Your goal rate is above 0.5% of your weight a week, so the target aims for 0.5%.',
   resting: 'The target is kept at your estimated resting energy, the least it goes to.',
-  weekly_change: 'The target moves at most 150 kcal a week. Reset the goal to start from the full new number.',
+  weekly_change: 'The target moves at most 250 kcal a week. Reset the goal to start from the full new number.',
 };

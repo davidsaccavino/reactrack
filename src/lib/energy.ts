@@ -1,18 +1,32 @@
 // Weight trend and energy expenditure, from weigh-ins and fully logged days.
 //
-// Plain energy balance: what you logged minus what your weight trend says you
-// stored is what you spent. A one-number Kalman filter blends that with a
-// starting guess (Mifflin-St Jeor times an activity level) and lets it drift as
-// the body adapts. Standard public methods; pure functions, no storage.
+// Plain energy balance: what you logged minus what your weight says you stored
+// is what you spent. The estimate is a small Kalman filter run one day at a
+// time over four numbers: body mass without day-to-day water, expenditure,
+// today's water swing, and the person's usual logged intake. Each day, mass
+// moves by intake minus expenditure (logged intake on fully logged days, the
+// usual intake on other days); each weigh-in is mass plus the water swing, which
+// carries over partly from one day to the next. It starts from a guess
+// (Mifflin-St Jeor times an activity level, less 10% for the food logs usually
+// leave out) and lets expenditure drift as the body adapts. Standard public methods; pure functions, no storage.
 
 export const KCAL_PER_KG = 7700;
-export const WINDOW_DAYS = 28;        // weigh-ins and intake used for each estimate
+export const WINDOW_DAYS = 28;        // weigh-ins used for the trend line, and full days counted for the message
 export const HALF_LIFE_DAYS = 21;     // a weigh-in this many days old counts half as much in the trend
-export const OUTLIER_SHARE = 0.03;    // weigh-ins more than 3% off the line are left out of the fit
+export const OUTLIER_SHARE = 0.03;    // weigh-ins more than 3% off the line (or off the estimate) are left out
 export const MIN_RECENT_WEIGHINS = 5; // in the last 14 days, for a trend line
-export const MIN_FULL_DAYS = 10;      // fully logged days in the window, for an observed estimate
+export const MIN_FULL_DAYS = 3;       // fully logged days in the last 28, before expenditure moves from the guess
 export const START_SD = 300;          // kcal, uncertainty of the starting guess
-export const DRIFT_SD_PER_DAY = 20;   // kcal, how far true expenditure may wander each day
+export const LOGGED_SHARE_GUESS = 0.9; // logs usually leave out about a tenth of what's eaten, so the guess starts 10% lower
+export const DRIFT_SD_PER_DAY = 15;   // kcal, how far true expenditure may wander each day
+export const WATER_SD = 0.6;          // kg, typical day-to-day water swing, before the person's own weigh-ins say otherwise
+export const WATER_CARRY = 0.5;       // share of yesterday's water swing still there today
+export const WATER_SD_RANGE: [number, number] = [0.25, 1.2]; // kg, limits on the person's own water swing
+export const SCALE_SD = 0.1;          // kg, scale and clothing error on one weigh-in
+export const INTAKE_SPREAD = 0.15;    // day-to-day spread of what's eaten, as a share
+export const LOG_SPREAD = 0.08;       // how far a fully logged day may be from what was eaten (as logged), as a share
+export const USUAL_INTAKE_SD = 600;   // kcal, how little is known about usual intake before any full day
+export const USUAL_INTAKE_DRIFT = 20; // kcal a day the usual intake may wander
 
 export type Sex = 'female' | 'male';
 
@@ -140,36 +154,11 @@ function fitLine(pts: { t: number; kg: number }[]): { a: number; b: number; se: 
   return { a, b, se: Math.sqrt(s2 * num / (stt * stt) * (1 + rho) / (1 - rho)) };
 }
 
-export interface Observed {
-  kcal: number;               // average logged intake minus energy stored
-  sd: number;                 // its uncertainty
-  intake: number;             // average logged intake on fully logged days
-  fullDays: number;
-}
-
-/**
- * Expenditure as logged over the 28 days to `endDay`: average intake on fully
- * logged days minus 7,700 kcal per kg of trend change. Null when there is no
- * trend line or fewer than 10 fully logged days.
- */
-export function observedExpenditure(trend: Trend | null, intakeByFullDay: ReadonlyMap<number, number>, endDay: number): Observed | null {
-  if (!trend) return null;
-  const xs: number[] = [];
-  for (const [d, kcal] of intakeByFullDay) if (d <= endDay && d > endDay - WINDOW_DAYS && kcal > 0) xs.push(kcal);
-  if (xs.length < MIN_FULL_DAYS) return null;
-  const n = xs.length;
-  const mean = xs.reduce((a, b) => a + b, 0) / n;
-  const varI = xs.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1);
-  const kcal = mean - KCAL_PER_KG * trend.slope;
-  const sd = Math.sqrt((KCAL_PER_KG * trend.slopeSE) ** 2 + varI / n);
-  return { kcal, sd, intake: mean, fullDays: n };
-}
-
 export interface EstimateStep {
   day: number;                // day number of the weekly update
-  kcal: number;               // estimate after the update
+  kcal: number;               // estimate on that day
   sd: number;
-  observed: Observed | null;  // null when it held still
+  held: boolean;              // too few fully logged days, so it stayed where it was
 }
 
 export interface Estimate {
@@ -177,15 +166,50 @@ export interface Estimate {
   sd: number;
   low: number; high: number;  // the range shown: about two standard errors
   start: number;              // the starting guess
-  held: boolean;              // the last weekly update had too few full days and held still
-  fullDays: number;           // fully logged days in the last window
+  held: boolean;              // the last 28 days have too few fully logged days to move it
+  fullDays: number;           // fully logged days in the last 28
   steps: EstimateStep[];
 }
 
+type Mat = number[][];        // 4 x 4: mass, expenditure, water swing, usual intake
+const MASS = 0, EXP = 1, WATER = 2, USUAL = 3;
+const eye = (): Mat => [0, 1, 2, 3].map(i => [0, 1, 2, 3].map(j => (i === j ? 1 : 0)));
+function mul(a: Mat, b: Mat): Mat {
+  return a.map(row => [0, 1, 2, 3].map(j => row.reduce((s, v, k) => s + v * b[k][j], 0)));
+}
+const transpose = (a: Mat): Mat => [0, 1, 2, 3].map(j => a.map(row => row[j]));
+
 /**
- * The expenditure estimate on `today`: start from the resting rate times the
- * activity level on the first weigh-in day, then once a week grow the
- * uncertainty for drift and blend in the observed value when there is one.
+ * The person's own water swing in kg: the spread of their weigh-ins around a
+ * straight line over the last six weeks, blended with the typical 0.6 kg as if
+ * that were ten more weigh-ins, and kept within 0.25 to 1.2 kg.
+ */
+export function waterSwing(sorted: readonly WeightEntry[], endDay: number): number {
+  const pts = sorted.map(w => ({ t: dayNumber(w.day) - endDay, kg: w.kg })).filter(p => p.t <= 0 && p.t > -42);
+  if (pts.length < 8) return WATER_SD;
+  const line = (ps: typeof pts) => {
+    const n = ps.length, mt = ps.reduce((a, p) => a + p.t, 0) / n, mk = ps.reduce((a, p) => a + p.kg, 0) / n;
+    let sxy = 0, sxx = 0;
+    for (const p of ps) { sxy += (p.t - mt) * (p.kg - mk); sxx += (p.t - mt) ** 2; }
+    const b = sxx > 0 ? sxy / sxx : 0;
+    return (t: number) => mk + b * (t - mt);
+  };
+  let f = line(pts);
+  const keep = pts.filter(p => Math.abs(p.kg - f(p.t)) <= OUTLIER_SHARE * f(p.t));
+  if (keep.length < 8) return WATER_SD;
+  f = line(keep);
+  const mad = median(keep.map(p => Math.abs(p.kg - f(p.t)))) * 1.4826;
+  const n0 = 10, v = (keep.length * mad * mad + n0 * WATER_SD ** 2) / (keep.length + n0);
+  return Math.max(WATER_SD_RANGE[0], Math.min(WATER_SD_RANGE[1], Math.sqrt(v)));
+}
+
+/**
+ * The expenditure estimate on `today`. Starts on the first weigh-in day from
+ * the resting rate times the activity level, less 10%, then runs the filter one day at a
+ * time. Weigh-ins more than 3% off what it expects are left out. While the last
+ * 28 days hold fewer than 3 fully logged days, expenditure stays where it is
+ * (the weigh-ins still update the mass). The number returned is the latest
+ * weekly step, so the shown estimate and the target change together once a week.
  */
 export function estimateExpenditure(
   profile: BodyProfile, weights: readonly WeightEntry[], intakeByFullDay: ReadonlyMap<number, number>, today: number,
@@ -195,30 +219,60 @@ export function estimateExpenditure(
   const start = dayNumber(sorted[0].day);
   if (start > today) return null;
   const year = new Date(today * 86_400_000).getUTCFullYear();
+  const byDay = new Map(sorted.map(w => [dayNumber(w.day), w.kg]));
   const startKg = median(sorted.slice(0, 3).map(w => w.kg));
-  let E = restingRate(profile, startKg, year) * profile.activity;
-  const startE = E;
-  let P = START_SD ** 2;
+  const startE = restingRate(profile, startKg, year) * profile.activity * LOGGED_SHARE_GUESS;
+  const full = (d: number) => { const k = intakeByFullDay.get(d); return k !== undefined && k > 0 ? k : undefined; };
+  const fullIn = (d: number) => { let n = 0; for (let i = d - WINDOW_DAYS + 1; i <= d; i++) if (full(i) !== undefined) n++; return n; };
+
+  let x = [startKg, startE, 0, startE];
+  let P: Mat = [[4, 0, 0, 0], [0, START_SD ** 2, 0, 0], [0, 0, WATER_SD ** 2, 0], [0, 0, 0, USUAL_INTAKE_SD ** 2]];
+  let water = WATER_SD;
+  // One measurement: y = H x + noise. `holdE` keeps expenditure where it is.
+  const observe = (H: number[], y: number, R: number, holdE: boolean) => {
+    const PH = P.map(row => row.reduce((s, v, k) => s + v * H[k], 0));
+    const S = H.reduce((s, h, k) => s + h * PH[k], 0) + R;
+    const K = PH.map(v => v / S);
+    if (holdE) K[EXP] = 0;
+    const innovation = y - H.reduce((s, h, k) => s + h * x[k], 0);
+    x = x.map((v, i) => v + K[i] * innovation);
+    const A = eye().map((row, i) => row.map((v, j) => v - K[i] * H[j]));
+    P = mul(mul(A, P), transpose(A)).map((row, i) => row.map((v, j) => v + K[i] * R * K[j]));
+  };
+
   const steps: EstimateStep[] = [];
-  let lastObs: Observed | null = null;
-  for (let d = start + 7; d <= today; d += 7) {
-    P += 7 * DRIFT_SD_PER_DAY ** 2;
-    const tr = weightTrend(sorted, d);
-    const obs = observedExpenditure(tr, intakeByFullDay, d);
-    if (obs) {
-      const K = P / (P + obs.sd ** 2);
-      E += K * (obs.kcal - E);
-      P *= 1 - K;
+  for (let d = start; d <= today; d++) {
+    const holdE = fullIn(d) < MIN_FULL_DAYS;
+    if (d > start) {
+      if ((d - start) % 7 === 0) water = waterSwing(sorted, d - 1);
+      const I = full(d);
+      // Mass moves by intake minus expenditure; on a day not fully logged, by usual intake.
+      const F = eye();
+      F[MASS][EXP] = -1 / KCAL_PER_KG;
+      if (I === undefined) F[MASS][USUAL] = 1 / KCAL_PER_KG;
+      F[WATER][WATER] = WATER_CARRY;
+      x = [x[MASS] + ((I ?? x[USUAL]) - x[EXP]) / KCAL_PER_KG, x[EXP], WATER_CARRY * x[WATER], x[USUAL]];
+      P = mul(mul(F, P), transpose(F));
+      const intakeSd = I === undefined ? INTAKE_SPREAD * x[USUAL] : LOG_SPREAD * I;
+      P[MASS][MASS] += (intakeSd / KCAL_PER_KG) ** 2;
+      if (!holdE) P[EXP][EXP] += DRIFT_SD_PER_DAY ** 2;
+      P[WATER][WATER] += water ** 2 * (1 - WATER_CARRY ** 2);
+      P[USUAL][USUAL] += USUAL_INTAKE_DRIFT ** 2;
+      if (I !== undefined) observe([0, 0, 0, 1], I, (INTAKE_SPREAD * x[USUAL]) ** 2, holdE);
     }
-    lastObs = obs;
-    steps.push({ day: d, kcal: E, sd: Math.sqrt(P), observed: obs });
+    const kg = byDay.get(d);
+    if (kg !== undefined) {
+      const expected = x[MASS] + x[WATER];
+      if (d === start || Math.abs(kg - expected) <= OUTLIER_SHARE * expected) observe([1, 0, 1, 0], kg, SCALE_SD ** 2, holdE);
+    }
+    if (d > start && (d - start) % 7 === 0) steps.push({ day: d, kcal: x[EXP], sd: Math.sqrt(P[EXP][EXP]), held: holdE });
   }
-  const sd = Math.sqrt(P);
-  let fullDays = 0;
-  for (const [d, k] of intakeByFullDay) if (d <= today && d > today - WINDOW_DAYS && k > 0) fullDays++;
+  // What's shown, and what the target follows, changes once a week.
+  const last = steps[steps.length - 1];
+  const E = last ? last.kcal : startE, sd = last ? last.sd : START_SD;
   return {
     kcal: E, sd, low: E - 2 * sd, high: E + 2 * sd, start: startE,
-    held: steps.length > 0 && !lastObs, fullDays, steps,
+    held: fullIn(today) < MIN_FULL_DAYS, fullDays: fullIn(today), steps,
   };
 }
 
