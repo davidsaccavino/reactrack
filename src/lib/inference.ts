@@ -46,7 +46,7 @@ import { symptomDef, CLASS_OF, SYMPTOM_CLASSES } from '../types';
 import { GROUP_LABEL } from './triggers';
 import { exposuresForPortion } from './off';
 import { fmtGrams } from './format';
-import { rateDifference, rateRatio } from './stats';
+import { rateDifference, rateRatio, trendZ } from './stats';
 import { fitBayes } from './bayes';
 
 const HOUR = 3600_000;
@@ -54,6 +54,8 @@ const DAY = 24 * HOUR;
 
 export const ENGINE = {
   alpha: 0.05,
+  minDoseMeals: 4,        // meals needed at each of the three amounts to compare them
+  doseTrendZ: 1.645,      // one-sided 95% for "more of it, more often"
   minDays: 20,            // circular day shifts give (days - 1) nulls; 20 days is the least that can reach p <= 0.05
   minAnalysedMeals: 20,
   minReactions: 3,        // per symptom class
@@ -650,6 +652,27 @@ function trainCore(
       b--; a--;
     }
   }
+
+  // Does more of it bring symptoms more often? Scanned meals are split into
+  // thirds by amount; quick logs go by the size the person picked.
+  suspects.forEach((sus, k) => {
+    const fl = followed[SYMPTOM_CLASSES.indexOf(sus.symptomClass)];
+    const amount = (i: number) => sus.groups.reduce((a, g) => a + amt(i, g), 0);
+    const meals = expMeals[k];
+    const scanned = meals.filter(i => !isQuick[i]).map(amount).sort((a, b) => a - b);
+    const cuts = [quantile(scanned, 1 / 3), quantile(scanned, 2 / 3)];
+    const steps = [0, 1, 2].map(() => ({ meals: 0, followed: 0 }));
+    for (const i of meals) {
+      const size = eats[i].size;
+      const lvl = isQuick[i] ? (size === 'small' ? 0 : size === 'large' ? 2 : size === 'normal' ? 1 : -1)
+        : cuts[0] === cuts[1] ? -1 : cuts.filter(c => amount(i) > c).length;
+      if (lvl < 0) continue;
+      steps[lvl].meals++; if (fl[i]) steps[lvl].followed++;
+    }
+    if (steps.every(st => st.meals >= ENGINE.minDoseMeals)) {
+      sus.dose = { steps, rising: trendZ(steps) >= ENGINE.doseTrendZ && steps[2].followed / steps[2].meals > steps[0].followed / steps[0].meals };
+    }
+  });
 
   base.suspects = suspects;
   finishChecks(nullCredits, excluded, suspects);

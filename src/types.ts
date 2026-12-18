@@ -58,6 +58,16 @@ export interface EatEvent {
   // it, the meal only counts as containing what was picked, never as free of
   // anything else.
   absent?: string[];
+  // Quick log only: how much, as the person judged it (amounts are unknown).
+  size?: PortionSize;
+}
+
+export type PortionSize = 'small' | 'normal' | 'large';
+
+/** Symptom rate after smaller, middle and larger amounts of a suspect. */
+export interface DoseSteps {
+  steps: { meals: number; followed: number }[];  // smaller, middle, larger
+  rising: boolean;            // symptoms clearly more common with more of it
 }
 
 /** End-of-day check-in: "any symptoms today?". A checked-in day is a day on
@@ -150,6 +160,7 @@ export interface Suspect {
   refDoseGrams: Record<string, number>; // low end of the doses that were followed by a reaction
   minGrams: Record<string, number>;     // set when the suspect is "this group in larger amounts" (>= grams)
   probability?: number;      // chance it is involved, from the all-foods model (0-1)
+  dose?: DoseSteps;          // set when there are enough meals at each amount to compare
 }
 
 export interface ModelState {

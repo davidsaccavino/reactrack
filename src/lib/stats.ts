@@ -112,3 +112,17 @@ export function rankLinks<T extends LinkCounts>(links: readonly T[]): T[] {
   keyed.sort((a, b) => b.level - a.level || b.p - a.p || b.lo - a.lo || b.est - a.est);
   return keyed.map(k => k.l);
 }
+
+/**
+ * Cochran-Armitage test for a trend in proportions across ordered groups
+ * (scores 0, 1, 2, ...). Returns z: positive when the share rises.
+ */
+export function trendZ(steps: { meals: number; followed: number }[]): number {
+  const N = steps.reduce((a, s) => a + s.meals, 0), K = steps.reduce((a, s) => a + s.followed, 0);
+  if (!N || K === 0 || K === N) return 0;
+  const pBar = K / N;
+  let T = 0, S1 = 0, S2 = 0;
+  steps.forEach((s, x) => { T += x * (s.followed - s.meals * pBar); S1 += x * x * s.meals; S2 += x * s.meals; });
+  const v = pBar * (1 - pBar) * (S1 - (S2 * S2) / N);
+  return v > 0 ? T / Math.sqrt(v) : 0;
+}

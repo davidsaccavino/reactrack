@@ -5,7 +5,7 @@ import { trainModel, scoreProduct, dayKey, ENGINE } from '../src/lib/inference';
 import { estimateMassFractions } from '../src/lib/massEstimate';
 import type { EatEvent, ReactionEvent, CheckIn, Product } from '../src/types';
 import { mulberry } from './sim/simulate';
-import { wilson, rateRatio, rateDifference, strengthOf, rankLinks } from '../src/lib/stats';
+import { wilson, rateRatio, rateDifference, strengthOf, rankLinks, trendZ } from '../src/lib/stats';
 import { checkProductAllergies, fromFreeText, parseAllergies, type KnownAllergy } from '../src/lib/allergies';
 import { parseIngredientText, traceGroups } from '../src/lib/off';
 import { scanSummary } from '../src/lib/scanSummary';
@@ -273,6 +273,14 @@ check('dayKey is local YYYY-MM-DD', dayKey(Date.parse('2026-06-03T23:30:00')) ==
   check('lemon in the egg mayonnaise never flagged', citrus === 0, `${citrus}/20`);
 }
 
+
+// ── More of it, more often ──
+{
+  const up = trendZ([{ meals: 30, followed: 3 }, { meals: 30, followed: 9 }, { meals: 30, followed: 18 }]);
+  const flat = trendZ([{ meals: 30, followed: 9 }, { meals: 30, followed: 9 }, { meals: 30, followed: 9 }]);
+  const down = trendZ([{ meals: 30, followed: 18 }, { meals: 30, followed: 9 }, { meals: 30, followed: 3 }]);
+  check('trend test rises with dose, flat and falling do not', up > 3 && Math.abs(flat) < 1e-9 && down < -3, `${up.toFixed(2)} ${flat} ${down.toFixed(2)}`);
+}
 
 // ── Guided tests ──
 {
