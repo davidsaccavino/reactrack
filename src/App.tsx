@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, ensureMappingCurrent, setMeta } from './db';
 import ScanPage from './pages/ScanPage';
@@ -13,7 +13,10 @@ import AllergySetup from './components/AllergySetup';
 import { isNative } from './lib/platform';
 import { parseReminder } from './lib/reminderSchedule';
 import { checkinStreak } from './lib/vizData';
-import { haptic, onToast } from './lib/feel';
+import { celebrate, haptic, onToast, type ToastMsg } from './lib/feel';
+import { checkInDay } from './lib/checkin';
+import { AUTO_BACKUP_KEY, lastBackupAt, parseAutoBackup } from './lib/autoBackupPlan';
+import { localDay } from './lib/vizData';
 import { useGlassMode } from './lib/glass';
 
 type SheetKey = 'scan' | 'symptom' | 'meal' | 'allergies';
@@ -33,16 +36,31 @@ export default function App() {
   const { sheet, open, close, closing } = useSheetState<SheetKey>();
   const [page, setPage] = useState(HOME_PAGE);
   useGlassMode();
+  const topRef = useRef<HTMLElement>(null);
+  const dockRef = useRef<HTMLElement>(null);
+  useBarHeights(topRef, dockRef);
   // Re-derive stored products and meals if the ingredient mapping changed.
   useEffect(() => { ensureMappingCurrent().catch(e => console.error('remap failed', e)); }, []);
   // Native app: tapping a check-in reminder goes home, where the check-in is.
+  // Its buttons open the symptom or meal sheet, or confirm the day at once.
   const closeRef = useRef(close);
-  useEffect(() => { closeRef.current = close; });
+  const openRef = useRef(open);
+  useEffect(() => { closeRef.current = close; openRef.current = open; });
   useEffect(() => {
     if (!isNative) return;
     let off: (() => void) | undefined, cancelled = false;
     import('./lib/reminders')
-      .then(m => m.onReminderTapped(() => { closeRef.current(); setPage(HOME_PAGE); }))
+      .then(m => m.onReminderTapped(async (action, at) => {
+        closeRef.current();
+        setPage(HOME_PAGE);
+        if (action === 'symptom' || action === 'meal') {
+          setTimeout(() => openRef.current(action), 350);
+        } else if (action === 'checkin') {
+          const day = localDay(at);
+          const undo = await checkInDay(day);
+          celebrate(null, day === localDay(Date.now()) ? 'Checked in for today' : 'Checked in', undo);
+        }
+      }))
       .then(f => { if (cancelled) f(); else off = f; })
       .catch(e => console.error('reminder listener failed', e));
     return () => { cancelled = true; off?.(); };
@@ -72,7 +90,7 @@ export default function App() {
   return (
     <>
       <Aurora />
-      <header className="topbar blur">
+      <header ref={topRef} className="topbar blur">
         <div className="topbar-row">
           <span className="wordmark">ReacTrack</span>
           <span style={{ flex: 1 }} />
@@ -91,7 +109,7 @@ export default function App() {
           <DataPage key="data" model={model} allergies={allergies} />,
         ]}
       </Pager>
-      <nav className="dock blur" aria-label="Log">
+      <nav ref={dockRef} className="dock blur" aria-label="Log">
         <button className="dock-sym" onClick={() => go('symptom')}><Icon name="bolt" size={26} />Symptom</button>
         <button className="dock-scan" aria-label="Scan a product" onClick={() => go('scan')}><Icon name="scan" size={32} /></button>
         <button className="dock-meal" onClick={() => go('meal')}><Icon name="meal" size={26} />Meal</button>
@@ -107,6 +125,26 @@ export default function App() {
       <Toasts />
     </>
   );
+}
+
+/**
+ * Publish the top bar's and dock's real heights as --top-h and --dock-h, so
+ * pages and toasts clear them even when large text makes them taller.
+ */
+function useBarHeights(top: RefObject<HTMLElement | null>, dock: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const root = document.documentElement.style;
+    const measure = () => {
+      if (top.current) root.setProperty('--top-h', `${top.current.offsetHeight}px`);
+      if (dock.current) root.setProperty('--dock-h', `${dock.current.offsetHeight}px`);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    if (top.current) ro.observe(top.current);
+    if (dock.current) ro.observe(dock.current);
+    return () => ro.disconnect();
+  });
 }
 
 /** The soft color fields behind the glass. */
@@ -136,16 +174,31 @@ function StreakChip() {
   );
 }
 
+/** The newest message above the dock. One with Undo stays up longer, so
+ * there's time to reach the button. */
 function Toasts() {
-  const [items, setItems] = useState<{ id: number; text: string }[]>([]);
-  useEffect(() => onToast(text => {
+  const [item, setItem] = useState<(ToastMsg & { id: number; undone?: boolean }) | null>(null);
+  useEffect(() => onToast(msg => {
     const id = Date.now() + Math.random();
-    setItems(xs => [...xs.slice(-1), { id, text }]);
-    setTimeout(() => setItems(xs => xs.filter(x => x.id !== id)), 2700);
+    setItem({ ...msg, id });
+    setTimeout(() => setItem(x => (x?.id === id ? null : x)), msg.undo ? 5500 : 2700);
   }), []);
-  return <>{items.map(t => (
-    <div key={t.id} className="toast" role="status"><Icon name="check" size={18} />{t.text}</div>
-  ))}</>;
+  if (!item) return null;
+  const undo = async () => {
+    if (!item.undo || item.undone) return;
+    haptic();
+    setItem({ ...item, undone: true, text: 'Undone' });
+    await item.undo();
+    const id = item.id;
+    setTimeout(() => setItem(x => (x?.id === id ? null : x)), 1200);
+  };
+  return (
+    <div key={item.id} className={`toast${item.undo ? ' has-undo' : ''}`} role="status">
+      <Icon name={item.undone ? 'repeat' : 'check'} size={18} />
+      <span className="toast-text">{item.text}</span>
+      {item.undo && !item.undone && <button className="toast-undo" onClick={undo}>Undo</button>}
+    </div>
+  );
 }
 
 const BACKUP_EVERY = 14 * 86400_000;
@@ -153,11 +206,15 @@ const BACKUP_EVERY = 14 * 86400_000;
 /** Nudges toward an export once there's something worth losing. */
 function BackupReminder({ onOpen }: { onOpen: () => void }) {
   const state = useLiveQuery(async () => {
-    const [n, last, snooze] = await Promise.all([
+    const [n, last, snooze, auto] = await Promise.all([
       db.eats.count().then(async e => e + await db.reactions.count()),
-      db.meta.get('lastExportAt'), db.meta.get('backupSnoozeUntil'),
+      db.meta.get('lastExportAt'), db.meta.get('backupSnoozeUntil'), db.meta.get(AUTO_BACKUP_KEY),
     ]);
-    return { n, last: last?.value as number | undefined, snooze: snooze?.value as number | undefined };
+    const autoState = parseAutoBackup(auto?.value, isNative);
+    return {
+      n, last: lastBackupAt(last?.value as number | undefined, autoState),
+      snooze: snooze?.value as number | undefined,
+    };
   }, []);
   if (!state || state.n < 10) return null;
   const now = Date.now();

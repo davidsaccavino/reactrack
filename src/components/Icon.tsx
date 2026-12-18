@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 // Line icons (24px grid, 2px stroke), drawn inline so they follow the text color.
 const PATHS = {
   scan: 'M4 8V6a2 2 0 0 1 2-2h2 M16 4h2a2 2 0 0 1 2 2v2 M20 16v2a2 2 0 0 1-2 2h-2 M8 20H6a2 2 0 0 1-2-2v-2 M8 9v6 M11 9v6 M14 9v6 M17 9v6',
@@ -9,6 +10,7 @@ const PATHS = {
   bolt: 'M13 2 4 14h7l-1 8 9-12h-7z',
   alert: 'M12 9v4 M12 17h.01 M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',
   check: 'M20 6 9 17l-5-5',
+  stop: 'M7.86 2h8.28L22 7.86v8.28L16.14 22H7.86L2 16.14V7.86z M15 9l-6 6 M9 9l6 6',
   info: 'M12 16v-4 M12 8h.01 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z',
   close: 'M18 6 6 18 M6 6l12 12',
   repeat: 'M17 2l4 4-4 4 M3 11V9a3 3 0 0 1 3-3h15 M7 22l-4-4 4-4 M21 13v2a3 3 0 0 1-3 3H3',
@@ -37,6 +39,19 @@ export default function Icon({ name, size = 24 }: { name: IconName; size?: numbe
       <path d={PATHS[name]} />
     </svg>
   );
+}
+
+/**
+ * Each safety color has its own shape too, so red and amber can be told apart
+ * without seeing color: red = octagon (stop), amber = triangle, green = tick,
+ * gray = question mark.
+ */
+export type Tone = 'red' | 'amber' | 'green' | 'gray';
+export const TONE_ICON: Record<Tone, IconName> = { red: 'stop', amber: 'alert', green: 'check', gray: 'help' };
+
+/** A colored label that also carries its tone's shape. */
+export function ToneBadge({ tone, children }: { tone: Tone; children: ReactNode }) {
+  return <span className={`badge ${tone}`}><Icon name={TONE_ICON[tone]} size={13} />{children}</span>;
 }
 
 export function PageHead({ title, sub }: { title: string; sub?: string }) {

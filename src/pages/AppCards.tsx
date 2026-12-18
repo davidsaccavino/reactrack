@@ -3,9 +3,10 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db, exportAll, importAll, markExported, parseBundle, setMeta } from '../db';
 import { persistState, requestPersistence, type PersistState } from '../lib/storage';
 import { fmtTime } from '../hooks';
-import { isNative } from '../lib/platform';
+import { isNative, platform } from '../lib/platform';
 import { DEFAULT_REMINDER, parseReminder, type ReminderSettings } from '../lib/reminderSchedule';
 import { GLASS_KEY, parseGlassMode, type GlassMode } from '../lib/glass';
+import { AUTO_BACKUP_KEY, parseAutoBackup } from '../lib/autoBackupPlan';
 
 const PERSIST_TEXT: Record<PersistState, string> = {
   persisted: 'Your browser has agreed to keep this data unless you clear it yourself.',
@@ -62,11 +63,12 @@ export function BackupCard() {
   return (
     <div className="card">
       {msg && <div className="notice">{msg}</div>}
+      {isNative && <AutoBackup onMsg={setMsg} />}
       <p className="muted small">
         {isNative
           ? <>Everything lives on this phone, in the app's private storage, with a second copy the app restores from
-              if the first is ever cleared. Uninstalling the app deletes both, so keep an export. To bring over logs
-              from the web version, export them there and import the file here.</>
+              if the first is ever cleared. If Google or iCloud backup is on for this phone, that copy goes there too.
+              To restore, or to bring over logs from the web version, import a backup file below.</>
           : <>Everything lives on this device. Clearing browser data clears your logs, so export regularly.{' '}
               {persist ? PERSIST_TEXT[persist] : ''}</>}{' '}
         <b>{lastExport ? `Last export: ${fmtTime(lastExport)}.` : 'Not exported yet.'}</b>
@@ -89,14 +91,58 @@ export function BackupCard() {
   );
 }
 
+const AUTO_WHERE = platform === 'ios'
+  ? 'the Files app, under On My iPhone > ReacTrack'
+  : 'the Documents > ReacTrack folder on this phone';
+
+/** Native app: the automatic backup file, on by default. */
+function AutoBackup({ onMsg }: { onMsg: (m: string) => void }) {
+  const raw = useLiveQuery(() => db.meta.get(AUTO_BACKUP_KEY), []);
+  const s = parseAutoBackup(raw?.value, true);
+  const run = async (ask: boolean) => {
+    const { runAutoBackup } = await import('../lib/autoBackup');
+    const r = await runAutoBackup({ force: true, ask });
+    onMsg(r.error ? `Backup not saved: ${r.error}.` : `Backup saved to ${AUTO_WHERE}.`);
+  };
+  const toggle = async (on: boolean) => {
+    const { setAutoBackupEnabled } = await import('../lib/autoBackup');
+    await setAutoBackupEnabled(on);
+  };
+  return (
+    <div style={{ marginBottom: 14 }}>
+      <label className="check-row" style={{ marginBottom: 6 }}>
+        <input type="checkbox" checked={s.enabled} onChange={e => toggle(e.target.checked)} />
+        <b>Back up automatically</b>
+      </label>
+      <p className="muted small">
+        {s.enabled
+          ? <>When your logs change, ReacTrack saves a copy to {AUTO_WHERE} (at most every six hours, keeping the
+              newest seven). {s.lastAt ? <b>Last saved {fmtTime(s.lastAt)}.</b> : <b>No copy saved yet.</b>}</>
+          : <>Off. Only the copies you export yourself are kept outside the app.</>}
+      </p>
+      {s.enabled && s.needsPermission && (
+        <button className="tonal" style={{ marginBottom: 8 }} onClick={() => run(true)}>Allow saving to Documents</button>
+      )}
+      {s.enabled && s.error && !s.needsPermission && (
+        <div className="notice">The last automatic backup didn't save: {s.error}.</div>
+      )}
+      {s.enabled && <button className="secondary" onClick={() => run(false)}>Back up now</button>}
+    </div>
+  );
+}
+
 /** What the app is and isn't, and the delete-everything button. */
+const PRIVACY_URL = 'https://github.com/davidsaccavino/reactrack/blob/main/docs/PRIVACY.md';
+
 export function AboutCard() {
   const [msg, setMsg] = useState<string | null>(null);
   const wipe = async () => {
     if (!confirm('Delete ALL local data? Export first if you want a backup.')) return;
     await Promise.all([db.products.clear(), db.eats.clear(), db.reactions.clear(), db.checkins.clear(),
       db.meta.delete('knownAllergies')]);
-    setMsg('All data deleted.');
+    setMsg(isNative
+      ? 'All data deleted from the app. Automatic backup files in the ReacTrack folder stay until you delete them there.'
+      : 'All data deleted.');
   };
   return (
     <div className="card">
@@ -111,6 +157,9 @@ export function AboutCard() {
         confounded (stress, sleep, combinations). Suspected severe allergies
         (hives, swelling, trouble breathing) belong with an allergist, and this
         app must not be your safety mechanism for those.
+      </p>
+      <p className="muted small">
+        <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer">Privacy policy</a>
       </p>
       {msg && <div className="notice">{msg}</div>}
       <button className="danger" onClick={wipe}>Delete all data</button>

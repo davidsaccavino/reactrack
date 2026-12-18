@@ -1,0 +1,29 @@
+// Confirming a day's symptom log (the end-of-day check-in), shared by the
+// check-in card and the "All logged" button on the reminder notification.
+
+import { db, noteUserWrite } from '../db';
+import { localDay } from './vizData';
+
+/**
+ * Mark `day` as fully logged, and return a function that takes it back. A day
+ * with no symptoms logged is recorded as a day without symptoms.
+ */
+export async function checkInDay(day: string): Promise<() => Promise<void>> {
+  const before = await db.checkins.get(day);
+  const reactions = await db.reactions.toArray();
+  const nOnDay = reactions.filter(r => localDay(r.timestamp) === day).length;
+  await db.checkins.put({ day, status: nOnDay > 0 ? 'some' : 'none', at: Date.now() });
+  await noteUserWrite();
+  return async () => {
+    if (before) await db.checkins.put(before); else await db.checkins.delete(day);
+    await noteUserWrite();
+  };
+}
+
+/** Undo for a row the person just added: delete it again. */
+export function undoAdd(table: 'eats' | 'reactions', id: number) {
+  return async () => {
+    await db.table(table).delete(id);
+    await noteUserWrite();
+  };
+}

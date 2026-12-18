@@ -39,15 +39,18 @@ export function burst(from: Element | null, count = 22) {
   setTimeout(() => layer.remove(), 1000);
 }
 
-type ToastListener = (text: string) => void;
+/** A toast's optional second action: put back what was just done. */
+export type Undo = () => Promise<unknown> | unknown;
+export interface ToastMsg { text: string; undo?: Undo }
+type ToastListener = (msg: ToastMsg) => void;
 const listeners = new Set<ToastListener>();
-/** Show a short message above the dock. */
-export function toast(text: string) { listeners.forEach(l => l(text)); }
+/** Show a short message above the dock, with an Undo button when `undo` is given. */
+export function toast(text: string, undo?: Undo) { listeners.forEach(l => l({ text, undo })); }
 export function onToast(l: ToastListener) { listeners.add(l); return () => { listeners.delete(l); }; }
 
-/** The full "logged it" moment: buzz, confetti, toast. */
-export function celebrate(from: Element | null, text: string) {
+/** The full "logged it" moment: buzz, confetti, toast (with Undo when given). */
+export function celebrate(from: Element | null, text: string, undo?: Undo) {
   haptic('success');
   burst(from);
-  toast(text);
+  toast(text, undo);
 }

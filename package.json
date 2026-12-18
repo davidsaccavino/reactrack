@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "tsx test/inference.test.ts && tsx test/mapping.test.ts && tsx test/sim.test.ts && tsx test/native.test.ts && tsx test/report.test.ts && tsx test/viz.test.ts",
+    "test": "tsx test/inference.test.ts && tsx test/mapping.test.ts && tsx test/sim.test.ts && tsx test/native.test.ts && tsx test/report.test.ts && tsx test/viz.test.ts && tsx test/backup.test.ts",
     "cap:sync": "npm run build && cap sync",
     "android:build": "npm run build && cap sync android && cd android && ./gradlew assembleDebug"
   },

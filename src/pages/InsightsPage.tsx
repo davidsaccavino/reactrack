@@ -9,7 +9,7 @@ import { buildDoctorReport } from '../lib/doctorReport';
 import { rateRatio, strengthOf, STRENGTH_LABEL } from '../lib/stats';
 import { allergyName, checkProductAllergies, groupName, type KnownAllergy } from '../lib/allergies';
 import { GROUP_LABEL } from '../lib/triggers';
-import Icon, { type IconName } from '../components/Icon';
+import Icon, { ToneBadge, type IconName, type Tone } from '../components/Icon';
 import { CompareDots, Pips, Rings, TimesStrip, type RingPart } from '../components/viz';
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -83,7 +83,7 @@ export function AllergiesSection({ model, allergies, onEdit }: {
           <div className="card-head">
             <span className="card-icon" style={{ background: 'var(--red-bg)', color: 'var(--on-red-bg)' }}><Icon name="shield" size={20} /></span>
             <h3>Diagnosed</h3>
-            <span className="badge red">Always flagged</span>
+            <ToneBadge tone="red">Always flagged</ToneBadge>
           </div>
           <div className="chips" style={{ marginBottom: 6 }}>
             {diagnosed.map(a => <span key={a.id} className="badge red">{allergyName(a)}</span>)}
@@ -190,7 +190,7 @@ function LinkCard({ s, nShuffles, delay }: { s: Suspect; nShuffles: number; dela
   );
 }
 
-const VERDICT_BADGE: Record<GroupCheck['verdict'], [string, string]> = {
+const VERDICT_BADGE: Record<GroupCheck['verdict'], [Tone, string]> = {
   supported: ['amber', 'Your logs support this'],
   unlikely: ['green', 'No sign in your logs'],
   unclear: ['gray', 'Not clear yet'],
@@ -269,7 +269,7 @@ function CheckCard({ allergy, check, model }: { allergy: KnownAllergy; check?: G
     <div className="card appear">
       <div className="link-head">
         <div className="link-title">{title}</div>
-        <span className={`badge ${tone}`}>{badge}</span>
+        <ToneBadge tone={tone}>{badge}</ToneBadge>
       </div>
       {body}
       {elsewhere}
