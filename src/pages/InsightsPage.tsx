@@ -3,7 +3,8 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import type { EatEvent, ModelState, Suspect, GroupCheck, ClassCounts, SymptomClass, TestSuggestion } from '../types';
 import { CLASS_LABEL } from '../types';
 import { db } from '../db';
-import { fmtGrams, useCheckins, useEats, useReactions } from '../hooks';
+import { fmtGrams, useCheckins, useEats, useNutrition, useReactions } from '../hooks';
+import { patternName } from '../lib/mealPatterns';
 import { isNative } from '../lib/platform';
 import { buildDoctorReport } from '../lib/doctorReport';
 import { rankLinks, rateRatio, strengthOf, STRENGTH_LEVEL, STRENGTH_MEANS, STRENGTH_MEANS_CHANCE, STRENGTH_WORD } from '../lib/stats';
@@ -35,7 +36,7 @@ export default function ResultsSection({ model, allergies }: { model?: ModelStat
     <>
       {!model.ready && <ReadinessCard r={model.readiness} />}
 
-      {model.ready && model.suspects.length === 0 && (
+      {model.ready && model.suspects.length === 0 && !model.patterns?.length && (
         <div className="card appear">
           <div className="card-head">
             <span className="card-icon"><Icon name="sparkle" size={20} /></span>
@@ -52,6 +53,11 @@ export default function ResultsSection({ model, allergies }: { model?: ModelStat
         <h2>Linked to your symptoms</h2>
         {rankLinks(model.suspects).map((s, i) => <LinkCard key={`${s.groups.join('+')}-${s.symptomClass}`} s={s} nShuffles={model.nPermutations} delay={i * 80} />)}
         <TestSuggestions tests={model.tests ?? []} diagnosed={diagnosed} />
+      </>}
+
+      {!!model.patterns?.length && <>
+        <h2>Meal patterns</h2>
+        {rankLinks(model.patterns).map((s, i) => <PatternCard key={`${s.groups.join('+')}-${s.symptomClass}`} s={s} delay={i * 80} />)}
       </>}
 
     </>
@@ -214,6 +220,50 @@ function LinkCard({ s, nShuffles, delay }: { s: Suspect; nShuffles: number; dela
           <p>
             "Linked" doesn't mean it causes your symptoms. To test it, leave it out for two weeks and see whether
             symptoms ease, ideally with a doctor or dietitian. Don't test a food you've had a serious reaction to.
+          </p>
+        </div>
+      </details>
+    </div>
+  );
+}
+
+/** A meal pattern ("meals with about 40 g of fat or more"), worded as a pattern, never a diagnosis. */
+function PatternCard({ s, delay }: { s: Suspect; delay: number }) {
+  const hideCalories = !!useNutrition()?.hideCalories;
+  const name = patternName(s, hideCalories);
+  const ratio = rateRatio(s.nExposedFollowed, s.nExposed, s.nOtherFollowed, s.nOther);
+  const strength = strengthOf(ratio, s.pValue, s.probability);
+  const sym = CLASS_LABEL[s.symptomClass];
+  return (
+    <div className="card appear" style={{ animationDelay: `${delay}ms` }}>
+      <div className="card-head">
+        <span className="card-icon symptom"><Icon name={CLASS_ICON[s.symptomClass]} size={20} /></span>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="link-title">{name}</div>
+          <div className="muted small">{cap(sym)} after meals like these</div>
+        </div>
+        <StrengthScale level={STRENGTH_LEVEL[strength]} word={STRENGTH_WORD[strength]} />
+      </div>
+      <TimesStrip ratio={ratio} />
+      <div style={{ height: 12 }} />
+      <CompareDots label="Meals like these" k={s.nExposedFollowed} n={s.nExposed} tone="focus" />
+      <CompareDots label="Your other meals" k={s.nOtherFollowed} n={s.nOther} tone="base" />
+      <div className="viz-legend" style={{ marginTop: 0 }}>
+        <span><i style={{ background: 'var(--symptom)' }} />Symptoms followed</span>
+        <span><i style={{ border: '1.5px solid var(--outline)' }} />No symptoms</span>
+      </div>
+      <details className="more">
+        <summary>What does this mean?</summary>
+        <div className="more-body stack">
+          <p>
+            This is a pattern in your logs, worked out from the calories and macros of what you logged: {sym} followed
+            meals like these more often than your other meals, more than chance would explain. It's about the meal as a
+            whole, so no single food in it is named, and ReacTrack checked your foods with this pattern taken into
+            account.
+          </p>
+          <p>
+            It isn't a diagnosis. Smaller meals, or spreading the same food over the day, is one way to see whether
+            symptoms ease. If they keep happening, mention the pattern to your doctor.
           </p>
         </div>
       </details>

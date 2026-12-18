@@ -79,6 +79,10 @@ export interface EatEvent {
   // from the food list, whose additives aren't known (see ADDITIVE_GROUPS).
   rough?: string[];
   openAdditives?: boolean;
+  // Set by the engine on its working copy, never stored: the meal's (or the
+  // sitting's) calories and grams of fat, fiber and sugars, by meal-pattern
+  // key (see MEAL_KEYS), when known.
+  nut?: Record<string, number>;
 }
 
 /** Where a meal logged from the food search came from, and how much was eaten. */
@@ -258,6 +262,9 @@ export interface ModelState {
   legacyDays: number;        // days before the first check-in, assumed fully logged
   nPermutations: number;
   suspects: Suspect[];
+  // Meal patterns ("large, high-fat meals"), found the same way as foods but
+  // from a meal's calories and macros. Only when nutrition tracking is on.
+  patterns?: Suspect[];
   groups: GroupSummary[];
   checks: GroupCheck[];      // the user's own suspected sensitivities, checked against their logs
   tests: TestSuggestion[];   // ways to separate a suspect from what it's usually eaten with

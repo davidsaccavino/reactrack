@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { db } from './db';
 import { trainModel } from './lib/inference';
 import type { ModelState, EatEvent, ReactionEvent, CheckIn, Product } from './types';
-import { NUTRITION_KEY, dailyTotals, parseNutritionSettings, type DayTotals, type NutritionSettings } from './lib/nutrition';
+import { NUTRITION_KEY, dailyTotals, engineMeals, parseNutritionSettings, type DayTotals, type NutritionSettings } from './lib/nutrition';
 import { amountText } from './lib/foods';
 import { dayNumber, estimateExpenditure, fullDayIntake, weightTrend, type Estimate, type Trend, type WeightEntry } from './lib/energy';
 import { computeTarget, type Target } from './lib/target';
@@ -147,20 +147,23 @@ export function useModel(): ModelState | undefined {
   const eats = useEats();
   const reactions = useReactions();
   const checkins = useCheckins();
+  const products = useProducts();
+  const nutritionOn = useNutrition()?.enabled;
   const allergies = useKnownAllergies();
   const checkKey = allergies ? suspectedGroups(allergies).sort().join(',') : undefined;
   const [model, setModel] = useState<ModelState | undefined>();
   const gen = useRef(0);
   useEffect(() => {
-    if (!eats || !reactions || !checkins || checkKey === undefined) return;
+    if (!eats || !reactions || !checkins || !products || checkKey === undefined) return;
     const mine = ++gen.current;
     // short debounce: a quick run of edits retrains once
     const t = setTimeout(() => {
-      train(eats, reactions, checkins, checkKey ? checkKey.split(',') : [])
+      // meal patterns (calories and macros) only for people who track nutrition
+      train(engineMeals(eats, products, !!nutritionOn), reactions, checkins, checkKey ? checkKey.split(',') : [])
         .then(m => { if (gen.current === mine) setModel(m); });
     }, 150);
     return () => clearTimeout(t);
-  }, [eats, reactions, checkins, checkKey]);
+  }, [eats, reactions, checkins, products, nutritionOn, checkKey]);
   return model;
 }
 
