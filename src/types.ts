@@ -68,11 +68,17 @@ export interface EatEvent {
   // treats it like any other unscanned meal; it only feeds nutrition totals.
   nutrition?: MealNutrients;
   // A food picked from the bundled USDA list, or one of the person's saved
-  // meals, logged by amount. Until the engine reads database meals with
-  // their grams, it is stored like a quick log (quick: true, a nominal 1 g
-  // per group it contains, so it counts for those groups and never against
-  // any), with its calories and macros in nutrition.
+  // meals, logged by amount. Like a scanned product, exposures holds the
+  // grams of each group it contains (the group's share of its mass times
+  // portionGrams), and its calories and macros are in nutrition. Meals saved
+  // before that (quick: true, a nominal 1 g per group) are brought up to this
+  // form by upgradeFoodMeal.
   food?: FoodRef;
+  // Set by the engine on its working copy, never stored: groups whose amount
+  // in this meal isn't known (see FoodRef.rough), and whether it holds a food
+  // from the food list, whose additives aren't known (see ADDITIVE_GROUPS).
+  rough?: string[];
+  openAdditives?: boolean;
 }
 
 /** Where a meal logged from the food search came from, and how much was eaten. */
@@ -84,6 +90,10 @@ export interface FoodRef {
   // Share of the food's mass in each trigger group (0-1), as mapped when it
   // was logged, so a later change to the bundled file doesn't rewrite old meals.
   groups: Record<string, number>;
+  // Groups whose amount is only a rough guess: a mixed food matched by its
+  // name ("Garlic bread": garlic and gluten), which the file can only mark as
+  // all of each. The meal counts for and against them, but not by amount.
+  rough?: string[];
 }
 
 /** A saved meal or recipe: several foods with amounts, logged in one tap. */
@@ -243,6 +253,8 @@ export interface ModelState {
   nAnalysed: number;         // scanned meals on observed days (the analysis set)
   nReactions: number;
   nCheckinDays: number;
+  // "I logged everything" days the engine read (0 until the box is used often enough)
+  nFullDays?: number;
   legacyDays: number;        // days before the first check-in, assumed fully logged
   nPermutations: number;
   suspects: Suspect[];

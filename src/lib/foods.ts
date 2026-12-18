@@ -297,22 +297,69 @@ export function scaleNutrients(n: MealNutrients, k: number): MealNutrients {
 }
 
 /**
- * Trigger groups as the engine reads them today: like a quick log, a nominal
- * 1 g for each group the food contains (amounts aren't used yet), so the meal
- * counts for those groups and is never taken as free of any other.
+ * Grams of each trigger group in `grams` of a food, from the share of its mass
+ * each group makes up. The meal then counts like a scanned product: for the
+ * groups it holds, by amount, and as free of every other group.
  */
-export function nominalExposures(groups: Record<string, number>): Record<string, number> {
-  return Object.fromEntries(Object.keys(groups).filter(g => groups[g] > 0).sort().map(g => [g, 1]));
+export function foodExposures(groups: Record<string, number>, grams: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const g of Object.keys(groups).sort()) {
+    if (!(groups[g] > 0)) continue;
+    out[g] = Math.max(0.001, Math.round(groups[g] * grams * 1000) / 1000);
+  }
+  return out;
+}
+
+/**
+ * Groups whose share is only a guess: a food that the file marks as all of two
+ * or more groups at once is a mixed food matched by its name, not by weighed
+ * ingredients. ("Oil, corn" is wrongly caught too; it then just counts without
+ * an amount.)
+ */
+export function roughGroups(groups: Record<string, number>): string[] {
+  const whole = Object.keys(groups).filter(g => groups[g] >= 0.999).sort();
+  return whole.length >= 2 ? whole : [];
+}
+
+/**
+ * Additives that USDA's generic records never list. A pizza or a takeout bowl
+ * from the food list is USDA's standard recipe: it says what foods are in it,
+ * not whether the restaurant or brand used MSG, a sweetener or a gum. A meal
+ * from the food list counts for an additive it does list, but never as free
+ * of one.
+ */
+export const ADDITIVE_GROUPS: ReadonlySet<string> = new Set([
+  'msg', 'artificial_sweeteners', 'emulsifiers', 'gums', 'carrageenan', 'sulfites', 'nitrites',
+  'benzoates', 'sorbates', 'propionates', 'azo_dyes', 'bha_bht', 'phosphates',
+]);
+
+/** The rough groups of a meal from the food search (stored, or worked out for older meals). */
+export function roughOf(e: EatEvent): string[] {
+  if (!e.food) return [];
+  return e.food.rough ?? (e.food.source === 'usda' ? roughGroups(e.food.groups) : []);
+}
+
+/**
+ * Bring a meal from the food search, saved before the engine read database
+ * meals by amount (stored like a quick log: a nominal 1 g per group), up to
+ * the current form. Anything else comes back unchanged.
+ */
+export function upgradeFoodMeal(e: EatEvent): EatEvent {
+  if (!e.food || !e.quick || !(e.portionGrams > 0)) return e;
+  const { quick: _q, ...rest } = e;
+  void _q;
+  return { ...rest, exposures: foodExposures(e.food.groups, e.portionGrams) };
 }
 
 /** A meal entry for `amount` of `unit` of a food, eaten at `t`. */
 export function foodMeal(food: GenericFood, amount: number, unit: string, t: number): EatEvent {
   const grams = gramsFor(food, amount, unit);
-  const ref: FoodRef = { source: 'usda', id: food.id, amount, unit, groups: { ...food.groups } };
+  const rough = roughGroups(food.groups);
+  const ref: FoodRef = { source: 'usda', id: food.id, amount, unit, groups: { ...food.groups }, ...(rough.length ? { rough } : {}) };
   return {
     barcode: `usda:${food.id}`, productName: food.name, timestamp: t,
     portionGrams: Math.round(grams * 10) / 10,
-    exposures: nominalExposures(food.groups), quick: true,
+    exposures: foodExposures(food.groups, grams),
     nutrition: foodNutrients(food, grams), food: ref,
   };
 }
@@ -334,6 +381,11 @@ export function recipeTotals(items: RecipeItem[]): { grams: number; nutrition: M
   return { grams, nutrition: sumNutrients(items.map(i => i.nutrition)), groups };
 }
 
+/** Rough groups of a recipe: any of its foods' (stored even when empty, so it isn't guessed later). */
+function recipeRough(items: RecipeItem[]): { rough: string[] } {
+  return { rough: [...new Set(items.flatMap(i => roughGroups(i.groups)))].sort() };
+}
+
 /** A meal entry for `servings` servings of a saved meal or recipe. */
 export function recipeMeal(r: Recipe & { id: number }, servings: number, t: number): EatEvent {
   const tot = recipeTotals(r.items);
@@ -341,9 +393,9 @@ export function recipeMeal(r: Recipe & { id: number }, servings: number, t: numb
   return {
     barcode: `recipe:${r.id}`, productName: r.name, timestamp: t,
     portionGrams: Math.round(tot.grams * k * 10) / 10,
-    exposures: nominalExposures(tot.groups), quick: true,
+    exposures: foodExposures(tot.groups, tot.grams * k),
     nutrition: scaleNutrients(tot.nutrition, k),
-    food: { source: 'recipe', id: String(r.id), amount: servings, unit: 'serving', groups: tot.groups },
+    food: { source: 'recipe', id: String(r.id), amount: servings, unit: 'serving', groups: tot.groups, ...recipeRough(r.items) },
   };
 }
 

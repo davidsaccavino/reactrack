@@ -5,7 +5,7 @@ import { regroupProduct, exposuresForPortion } from './lib/off';
 import { requestPersistence } from './lib/storage';
 import { ALLERGIES_KEY, ALLERGY_SETUP_KEY, parseAllergies, type KnownAllergy } from './lib/allergies';
 import { NUTRITION_KEY, isMealNutrients, parseNutritionSettings, type NutritionSettings } from './lib/nutrition';
-import { isRecipe } from './lib/foods';
+import { isRecipe, upgradeFoodMeal } from './lib/foods';
 import { isWeightEntry, type WeightEntry } from './lib/energy';
 
 export interface MetaRow { key: string; value: unknown }
@@ -40,6 +40,12 @@ db.version(3).stores({
 db.version(4).stores({
   weights: 'day',
 });
+// v5: meals from the food search count by their grams, like scanned products.
+// Ones saved before (a nominal 1 g per group, like a quick log) are rewritten.
+db.version(5).stores({}).upgrade(tx => tx.table('eats').toCollection().modify((e: EatEvent) => {
+  const u = upgradeFoodMeal(e);
+  if (u !== e) { delete e.quick; e.exposures = u.exposures; }
+}));
 
 export async function getMeta<T>(key: string): Promise<T | undefined> {
   return (await db.meta.get(key))?.value as T | undefined;
@@ -74,7 +80,7 @@ export async function ensureMappingCurrent(): Promise<{ products: number; eats: 
     const eats = await db.eats.toArray();
     const changed: EatEvent[] = [];
     for (const e of eats) {
-      if (e.unscanned || e.quick) continue; // no product behind it
+      if (e.unscanned || e.quick || e.food) continue; // no product behind it
       const p = byBarcode.get(e.barcode);
       if (!p) {
         // product missing from the cache: at least drop groups that no longer exist
@@ -176,7 +182,7 @@ export function parseBundle(raw: unknown): ExportBundle {
     exportedAt: isNum(raw.exportedAt) ? raw.exportedAt as number : Date.now(),
     mappingVersion: v === 2 && isNum(raw.mappingVersion) ? raw.mappingVersion as number : 1,
     products: products as Product[],
-    eats: eats as EatEvent[],
+    eats: (eats as EatEvent[]).map(upgradeFoodMeal),
     reactions: reactions as ReactionEvent[],
     checkins: checkins as CheckIn[],
     ...(Array.isArray(raw.knownAllergies) ? { knownAllergies: parseAllergies(raw.knownAllergies) } : {}),

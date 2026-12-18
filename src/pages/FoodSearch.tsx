@@ -4,6 +4,7 @@ import { db, noteUserWrite } from '../db';
 import type { EatEvent, Recipe, RecipeItem } from '../types';
 import { fmtTime } from '../hooks';
 import {
+  foodExposures, roughGroups,
   amountText, defaultAmount, fmtAmount, foodMeal, foodNutrients, gramsFor, loadFoods, measures, parseAmount, personalBoost,
   recipeItem, recipeMeal, recipeTotals, searchFoods, tokens, type FoodIndex, type GenericFood,
 } from '../lib/foods';
@@ -225,20 +226,22 @@ export function FoodSearch({ time, weightUnit, eats, onDone }: {
       )}
 
       <div className="muted small" style={{ marginTop: 8 }}>
-        Generic foods from USDA FoodData Central. A food counts for the foods it contains, like a quick log, and
-        never against foods it doesn't list.
+        Generic foods from USDA FoodData Central. A food counts by its amount, like a scanned product: for the
+        foods it contains, and as free of the ones it doesn't list.
       </div>
     </div>
   );
 }
 
+const roughRef = (groups: Record<string, number>) => { const r = roughGroups(groups); return r.length ? { rough: r } : {}; };
+
 /** A plate item as its own meal entry. */
 function plateMeal(it: RecipeItem, t: number): EatEvent {
   return {
     barcode: `usda:${it.foodId}`, productName: it.name, timestamp: t, portionGrams: it.grams,
-    exposures: Object.fromEntries(Object.keys(it.groups).filter(g => it.groups[g] > 0).sort().map(g => [g, 1])),
-    quick: true, nutrition: it.nutrition,
-    food: { source: 'usda', id: it.foodId, amount: it.amount, unit: it.unit, groups: { ...it.groups } },
+    exposures: foodExposures(it.groups, it.grams),
+    nutrition: it.nutrition,
+    food: { source: 'usda', id: it.foodId, amount: it.amount, unit: it.unit, groups: { ...it.groups }, ...roughRef(it.groups) },
   };
 }
 
