@@ -2,7 +2,7 @@
 // (src/lib/energy.ts), checked against the weight simulator in test/sim/weight.ts.
 // Run: npx tsx test/energy.test.ts
 import {
-  dayNumber, dayString, estimateExpenditure, fmtRate, fmtWeight, fullDayIntake, observedExpenditure, restingRate,
+  dayNumber, dayString, estimateExpenditure, fmtRate, fmtWeight, fullDayIntake, MIN_FULL_DAYS, restingRate, waterSwing,
   weightTrend, isBodyProfile, type BodyProfile, type WeightEntry,
 } from '../src/lib/energy';
 import { parseNutritionSettings } from '../src/lib/nutrition';
@@ -47,14 +47,8 @@ const W = (i: number, kg: number): WeightEntry => ({ day: dayString(D0 + i), kg,
   check('only the last 28 days count', weightTrend([W(0, 50), ...line.slice(1)], D0 + 28)?.outliers.length === 0);
 }
 
-// ---------- observed expenditure ----------
+// ---------- full days ----------
 {
-  const tr = { kg: 80, slope: -0.05, slopeSE: 0, used: 20, outliers: [], from: D0, to: D0 + 27 };
-  const intake = new Map(Array.from({ length: 20 }, (_, i) => [D0 + i, 2400] as [number, number]));
-  const o = observedExpenditure(tr, intake, D0 + 27)!;
-  check('worked example: 2,400 kcal and -0.05 kg a day give 2,785 kcal', near(o.kcal, 2785, 0.01), o.kcal.toFixed(1));
-  const few = new Map([...intake].slice(0, 9));
-  check('fewer than 10 fully logged days: no observed value', observedExpenditure(tr, few, D0 + 27) === null);
   const days = [
     { day: '2026-01-01', kcal: 2000, allLogged: true, counted: 3 },
     { day: '2026-01-02', kcal: 900, allLogged: false, counted: 2 },
@@ -68,10 +62,40 @@ const W = (i: number, kg: number): WeightEntry => ({ day: dayString(D0 + i), kg,
   const p: BodyProfile = { sex: 'female', heightCm: 165, birthYear: 1990, activity: 1.375 };
   const weights = Array.from({ length: 21 }, (_, i) => W(i, 70));
   const est = estimateExpenditure(p, weights, new Map(), D0 + 20)!;
-  check('with no full days the estimate holds at the starting guess', near(est.kcal, est.start, 1e-9) && est.held);
+  check('with no full days the estimate holds at the starting guess', near(est.kcal, est.start, 1e-9) && est.held && est.steps.every(s => s.held));
   check('the starting guess is resting rate times activity', near(est.start, restingRate(p, 70, 2026) * 1.375, 1e-9));
-  check('its uncertainty starts at 300 kcal and grows each week', near(est.sd, Math.sqrt(300 ** 2 + 2 * 7 * 400), 1e-6), est.sd.toFixed(1));
+  check('while it holds, its uncertainty stays at 300 kcal', near(est.sd, 300, 1e-6), est.sd.toFixed(1));
   check('no weigh-ins: no estimate', estimateExpenditure(p, [], new Map(), D0) === null);
+
+  // Worked example: 2,400 kcal a day and 0.05 kg a day lost is 2,400 + 385 = 2,785 kcal.
+  const m: BodyProfile = { sex: 'male', heightCm: 180, birthYear: 1990, activity: 1.375 };
+  const line = Array.from({ length: 70 }, (_, i) => W(i, 90 - 0.05 * i));
+  const every = new Map(Array.from({ length: 70 }, (_, i) => [D0 + i, 2400] as [number, number]));
+  const ex = estimateExpenditure(m, line, every, D0 + 69)!;
+  check('worked example: 2,400 kcal and -0.05 kg a day give about 2,785 kcal', near(ex.kcal, 2785, 40) && !ex.held, `${ex.kcal.toFixed(0)}, started at ${ex.start.toFixed(0)}`);
+  check('its uncertainty shrinks below the starting 300 kcal', ex.sd < 150, ex.sd.toFixed(0));
+  // Days not fully logged count at the usual intake, so gaps don't bias it.
+  const half = new Map([...every].filter(([d]) => (d - D0) % 2 === 0));
+  const gap = estimateExpenditure(m, line, half, D0 + 69)!;
+  check('every other day logged: still about 2,785 kcal', near(gap.kcal, 2785, 60), gap.kcal.toFixed(0));
+  // A typo far off the line is left out.
+  const typo = line.map((w, i) => (i === 60 ? { ...w, kg: w.kg * 1.1 } : w));
+  check('a weigh-in more than 3% off is left out', near(estimateExpenditure(m, typo, every, D0 + 69)!.kcal, ex.kcal, 5));
+  // Too few full days in the last 28: it stays where it was.
+  const early = new Map([...every].filter(([d]) => d - D0 < 30));
+  const stale = estimateExpenditure(m, line, early, D0 + 69)!;
+  check('too few full days in the last 28 days: held', stale.held && stale.steps[stale.steps.length - 1].held && stale.fullDays === 0);
+  check('the screen asks for 3 full days', MIN_FULL_DAYS === 3);
+}
+
+// ---------- water swing ----------
+{
+  const flat = Array.from({ length: 40 }, (_, i) => W(i, 80));
+  const noisy = Array.from({ length: 40 }, (_, i) => W(i, 80 + (i % 2 ? 1.2 : -1.2)));
+  const calm = waterSwing(flat, D0 + 39), wild = waterSwing(noisy, D0 + 39);
+  check('a steady scale lowers the expected water swing', calm < 0.4 && calm >= 0.25, calm.toFixed(2));
+  check('a noisy scale raises it, up to 1.2 kg', wild > 0.9 && wild <= 1.2, wild.toFixed(2));
+  check('few weigh-ins: the typical 0.6 kg', waterSwing(flat.slice(0, 5), D0 + 39) === 0.6);
 }
 
 // ---------- simulated people ----------
@@ -101,12 +125,14 @@ const W = (i: number, kg: number): WeightEntry => ({ day: dayString(D0 + i), kg,
   console.log(`      week 4: within 150 kcal ${pct(wk4.w150)}, within 300 ${pct(wk4.w300)}, median error ${Math.round(wk4.median)}`);
   console.log(`      week 8: within 150 kcal ${pct(wk8.w150)}, within 10% ${pct(wk8.w10)}, range covers truth ${pct(wk8.cover)}`);
   console.log(`      week 12: within 150 kcal ${pct(wk12.w150)}, within 10% ${pct(wk12.w10)}, range covers truth ${pct(wk12.cover)}`);
-  check('week 4: within 300 kcal for 80% of people', wk4.w300 >= 0.8, pct(wk4.w300));
-  check('week 8: within 150 kcal for 80% of people', wk8.w150 >= 0.8, pct(wk8.w150));
-  check('week 12: within 150 kcal for 80% and within 10% for 90%', wk12.w150 >= 0.8 && wk12.w10 >= 0.9, `${pct(wk12.w150)}, ${pct(wk12.w10)}`);
-  check('the shown range covers the truth for 85% by week 8', wk8.cover >= 0.85 && wk12.cover >= 0.85, `${pct(wk8.cover)}, ${pct(wk12.cover)}`);
+  check('week 4: within 150 kcal for 58% and within 300 for 90% of people', wk4.w150 >= 0.58 && wk4.w300 >= 0.9, `${pct(wk4.w150)}, ${pct(wk4.w300)}`);
+  check('week 8: within 150 kcal for 90% of people', wk8.w150 >= 0.9, pct(wk8.w150));
+  check('week 12: within 150 kcal for 93% and within 10% for 95%', wk12.w150 >= 0.93 && wk12.w10 >= 0.95, `${pct(wk12.w150)}, ${pct(wk12.w10)}`);
+  check('the shown range covers the truth for 90% from week 4', wk4.cover >= 0.9 && wk8.cover >= 0.9 && wk12.cover >= 0.9, `${pct(wk4.cover)}, ${pct(wk8.cover)}, ${pct(wk12.cover)}`);
   const iid8 = run({ waterPhi: 0 }, 8);
-  check('with independent daily water noise, week 8 is within 150 kcal for 85%', iid8.w150 >= 0.85, pct(iid8.w150));
+  check('with independent daily water noise, week 8 is within 150 kcal for 90%', iid8.w150 >= 0.9, pct(iid8.w150));
+  const calm4 = run({ waterSd: 0.25, saltProb: 0.02 }, 4);
+  check('with a calm scale (0.25 kg swings), week 4 is within 150 kcal for 80%', calm4.w150 >= 0.8, pct(calm4.w150));
   const iid4 = run({ waterPhi: 0 }, 4);
   console.log(`      plan target (within 150 kcal by week 4 for 90%): ${pct(wk4.w150)} with carried-over water noise, ${pct(iid4.w150)} with independent noise`);
 }

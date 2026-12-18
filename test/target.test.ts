@@ -105,7 +105,7 @@ const goal = (rate: number, since = dayString(D0)): Goal => ({ rateKgPerWeek: ra
     console.log(`      ${label}: ${r.n} people (${r.limited} hit a guardrail); within 0.1 kg/week over 12 weeks ${pct(r.w01)}, within 0.2 ${pct(r.w02)}; weeks 5-12 within 0.1 ${pct(r.late01)}; median error ${r.median.toFixed(2)}`);
     check(`${label}: median error under 0.1 kg a week over 12 weeks`, r.median < 0.1, r.median.toFixed(3));
     check(`${label}: within 0.2 kg a week over 12 weeks for 75%`, r.w02 >= 0.75, pct(r.w02));
-    check(`${label}: within 0.1 kg a week in weeks 5-12 for 65%`, r.late01 >= 0.65, pct(r.late01));
+    check(`${label}: within 0.1 kg a week in weeks 5-12 for 70%`, r.late01 >= 0.7, pct(r.late01));
   }
 }
 
