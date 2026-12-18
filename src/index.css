@@ -782,3 +782,4 @@ html, body { overflow: hidden; height: 100%; }
 .choice.sel { border-color: var(--primary); background: var(--primary-soft); }
 .row-actions { display: flex; gap: 10px; }
 .row-actions > * { flex: 1; }
+.week-list { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }

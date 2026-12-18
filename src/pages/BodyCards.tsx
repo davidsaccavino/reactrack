@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { db, noteUserWrite } from '../db';
-import { saveNutrition, saveWeight, useBody } from '../hooks';
+import { saveNutrition, saveWeight, useBody, type BodyData } from '../hooks';
 import {
   ACTIVITY_LEVELS, cmFromFeetInches, dayNumber, dayString, feetInches, fmtRate, fmtWeight, roundKcal, trendSeries,
   type BodyProfile, type Sex, type WeightEntry,
 } from '../lib/energy';
 import { fmtKcal, fromKg, toKg, type NutritionSettings } from '../lib/nutrition';
+import { LIMIT_TEXT, MAX_LOSS_SHARE, type Goal } from '../lib/target';
 import { localDay } from '../lib/vizData';
 import Icon from '../components/Icon';
 
@@ -19,6 +20,7 @@ export function BodySection({ settings, now }: { settings: NutritionSettings; no
   const unit = settings.weightUnit;
   return (
     <div>
+      {b.target && <WeekSummary b={b} settings={settings} />}
       <WeighIn unit={unit} today={localDay(now)} last={b.weights[b.weights.length - 1]} />
       <div className="card">
         <div className="body-head">
@@ -40,7 +42,10 @@ export function BodySection({ settings, now }: { settings: NutritionSettings; no
         <div className="muted small">Energy you use a day</div>
         {!settings.body || editing ? (
           <BodyForm settings={settings} startKg={b.trend?.kg ?? b.weights[b.weights.length - 1]?.kg} onDone={() => setEditing(false)} />
-        ) : b.estimate ? <>
+        ) : settings.hideCalories ? <>
+          <p className="muted small">Calories are hidden. Your estimate and targets still update from your weigh-ins and logs.</p>
+          <button className="text-btn" onClick={() => setEditing(true)}>Edit height, age and activity</button>
+        </> : b.estimate ? <>
           <b className="body-big">About {fmtKcal(roundKcal(b.estimate.kcal))} kcal</b>
           <div className="small">Likely between {fmtKcal(roundKcal(b.estimate.low))} and {fmtKcal(roundKcal(b.estimate.high))} kcal.</div>
           <p className="muted small">
@@ -55,7 +60,88 @@ export function BodySection({ settings, now }: { settings: NutritionSettings; no
           <p className="muted small">Add a weigh-in to start the estimate.</p>
         )}
       </div>
+      {settings.body && b.weights.length > 0 && <GoalCard settings={settings} b={b} today={localDay(now)} />}
       {b.weights.length > 0 && <WeighInList weights={b.weights} unit={unit} />}
+    </div>
+  );
+}
+
+/** This week: the target, what changed and why. Neutral wording, no praise or blame. */
+function WeekSummary({ b, settings }: { b: BodyData; settings: NutritionSettings }) {
+  const t = b.target!;
+  const unit = settings.weightUnit;
+  const prev = t.weeks.length > 1 ? t.weeks[t.weeks.length - 2] : undefined;
+  const change = prev ? t.kcal - prev.kcal : 0;
+  const weekAgo = b.today - 7;
+  const full = b.days.filter(d => d.allLogged && d.counted > 0 && dayNumber(d.day) > weekAgo);
+  const avg = full.length ? full.reduce((a, d) => a + d.kcal, 0) / full.length : undefined;
+  const hide = settings.hideCalories;
+  return (
+    <div className="card">
+      <div className="field-label">Your week</div>
+      {!hide && <b className="body-big">{fmtKcal(t.kcal)} kcal a day</b>}
+      <div className="small">Protein {t.protein} g · fat {t.fat} g · carbs {t.carbs} g</div>
+      <ul className="week-list muted small">
+        {!hide && prev && <li>{change === 0 ? 'Same target as last week.' : `${change > 0 ? 'Up' : 'Down'} ${fmtKcal(Math.abs(change))} kcal from last week, as the energy estimate moved.`}</li>}
+        {b.trend && <li>Trend weight {fmtWeight(b.trend.kg, unit)}, {fmtRate(b.trend.slope, unit)}.</li>}
+        {!hide && avg !== undefined && <li>{full.length} fully logged {full.length === 1 ? 'day' : 'days'} this week, averaging {fmtKcal(avg)} kcal.</li>}
+        {t.limits.map(l => <li key={l}>{LIMIT_TEXT[l]}</li>)}
+        <li>Next update {shortDay(dayString(t.nextUpdate))}.</li>
+      </ul>
+    </div>
+  );
+}
+
+const RATES_KG = [-0.75, -0.5, -0.25, 0, 0.25];
+const RATES_LB = [-1.5, -1, -0.5, 0, 0.5];
+const PROTEIN_KG = [1.2, 1.6, 2.0];
+const FAT_SHARES = [0.25, 0.3, 0.35];
+
+function GoalCard({ settings, b, today }: { settings: NutritionSettings; b: BodyData; today: string }) {
+  const unit = settings.weightUnit;
+  const g = settings.goal;
+  const save = (patch: Partial<Goal>, reset = false) => {
+    const base: Goal = g ?? { rateKgPerWeek: 0, proteinPerKg: 1.6, fatShare: 0.3, since: today };
+    void saveNutrition({ goal: { ...base, ...patch, ...(reset || !g ? { since: today } : {}) } });
+  };
+  const rates = unit === 'lb' ? RATES_LB : RATES_KG;
+  const rateKg = (r: number) => toKg(r, unit);
+  const sel = g ? rates.find(r => Math.abs(rateKg(r) - g.rateKgPerWeek) < 0.01) : undefined;
+  const trendKg = b.trend?.kg ?? b.weights[b.weights.length - 1].kg;
+  const capped = g && g.rateKgPerWeek < -MAX_LOSS_SHARE * trendKg;
+  return (
+    <div className="card">
+      <div className="field-label">Goal</div>
+      {!g && <p className="muted small">Pick a weekly rate and ReacTrack sets a daily target from your energy estimate, updated once a week.</p>}
+      <div className="choice-list">
+        {rates.map(r => (
+          <button key={r} className={`choice${sel === r ? ' sel' : ''}`} onClick={() => save({ rateKgPerWeek: rateKg(r) }, true)}>
+            <b>{r === 0 ? 'Keep my weight steady' : `${r < 0 ? 'Lose' : 'Gain'} about ${Math.abs(r)} ${unit} a week`}</b>
+          </button>
+        ))}
+      </div>
+      {capped && <p className="muted small">{LIMIT_TEXT.loss_rate}</p>}
+      {g && <>
+        <div className="field-label">Protein</div>
+        <div className="seg small">
+          {PROTEIN_KG.map(p => (
+            <button key={p} className={Math.abs(g.proteinPerKg - p) < 0.01 ? 'sel' : ''} onClick={() => save({ proteinPerKg: p })}>
+              {unit === 'lb' ? `${(Math.round(p * 0.45359237 * 100) / 100).toFixed(2)} g/lb` : `${p} g/kg`}
+            </button>
+          ))}
+        </div>
+        <div className="field-label">Fat, as a share of calories</div>
+        <div className="seg small">
+          {FAT_SHARES.map(f => (
+            <button key={f} className={Math.abs(g.fatShare - f) < 0.001 ? 'sel' : ''} onClick={() => save({ fatShare: f })}>{Math.round(f * 100)}%</button>
+          ))}
+        </div>
+        <p className="muted small">Carbs fill the rest. The target moves at most 150 kcal a week and never goes below your estimated resting energy.</p>
+        <div className="row-actions">
+          <button className="secondary" onClick={() => save({}, true)}>Reset to this week's number</button>
+          <button className="secondary" onClick={() => saveNutrition({ goal: undefined })}>Remove goal</button>
+        </div>
+      </>}
     </div>
   );
 }
@@ -202,7 +288,8 @@ export function BodySummary({ settings, now }: { settings: NutritionSettings; no
   if (!b) return <>…</>;
   if (!b.weights.length) return <>No weigh-ins yet</>;
   const parts = [b.trend ? `Trend ${fmtWeight(b.trend.kg, settings.weightUnit)}` : `Last ${fmtWeight(b.weights[b.weights.length - 1].kg, settings.weightUnit)}`];
-  if (b.estimate) parts.push(`uses about ${fmtKcal(roundKcal(b.estimate.kcal))} kcal a day`);
+  if (b.target && !settings.hideCalories) parts.push(`target ${fmtKcal(b.target.kcal)} kcal`);
+  else if (b.estimate && !settings.hideCalories) parts.push(`uses about ${fmtKcal(roundKcal(b.estimate.kcal))} kcal a day`);
   return <>{parts.join(', ')}</>;
 }
 
