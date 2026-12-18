@@ -4,6 +4,7 @@
 
 import type { EatEvent, MealNutrients, Nutriments, Product } from '../types';
 import { localDay } from './vizData';
+import { isBodyProfile, type BodyProfile } from './energy';
 
 export const NUTRITION_KEY = 'nutrition';
 
@@ -14,6 +15,7 @@ export interface NutritionSettings {
   enabled?: boolean;
   weightUnit: WeightUnit;
   calorieGoal?: number;        // kcal a day, set by hand (an adaptive target comes later)
+  body?: BodyProfile;          // height, birth year, sex and activity, for the starting expenditure guess
 }
 
 // Countries whose scales and labels use pounds.
@@ -40,6 +42,7 @@ export function parseNutritionSettings(raw: unknown, locale?: string): Nutrition
     ...(typeof o.enabled === 'boolean' ? { enabled: o.enabled } : {}),
     weightUnit: o.weightUnit === 'lb' || o.weightUnit === 'kg' ? o.weightUnit : defaultWeightUnit(locale),
     ...(goal ? { calorieGoal: goal } : {}),
+    ...(isBodyProfile(o.body) ? { body: o.body } : {}),
   };
 }
 

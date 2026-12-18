@@ -5,6 +5,8 @@ import { trainModel } from './lib/inference';
 import type { ModelState, EatEvent, ReactionEvent, CheckIn, Product } from './types';
 import { NUTRITION_KEY, dailyTotals, parseNutritionSettings, type DayTotals, type NutritionSettings } from './lib/nutrition';
 import { amountText } from './lib/foods';
+import { dayNumber, estimateExpenditure, fullDayIntake, weightTrend, type Estimate, type Trend, type WeightEntry } from './lib/energy';
+import { localDay } from './lib/vizData';
 import { ALLERGIES_KEY, ALLERGY_SETUP_KEY, groupName, parseAllergies, suspectedGroups, type KnownAllergy } from './lib/allergies';
 
 export function useEats() {
@@ -36,6 +38,43 @@ export async function saveNutrition(patch: Partial<NutritionSettings>) {
   const next: NutritionSettings = { ...now, ...patch };
   if (patch.calorieGoal === undefined && 'calorieGoal' in patch) delete next.calorieGoal;
   await db.meta.put({ key: NUTRITION_KEY, value: next });
+}
+
+/** Every weigh-in, oldest first (undefined while loading). */
+export function useWeights(): WeightEntry[] | undefined {
+  return useLiveQuery(() => db.weights.orderBy('day').toArray(), []);
+}
+
+/** Save a weigh-in, replacing any for that day. */
+export async function saveWeight(day: string, kg: number) {
+  await db.weights.put({ day, kg: Math.round(kg * 100) / 100, at: Date.now() });
+}
+
+/** Take the body profile out of the nutrition settings (for "Delete all data"). */
+export async function forgetBody() {
+  const raw = (await db.meta.get(NUTRITION_KEY))?.value;
+  if (typeof raw !== 'object' || raw === null || !('body' in raw)) return;
+  const { body: _body, ...rest } = raw as Record<string, unknown>;
+  await db.meta.put({ key: NUTRITION_KEY, value: rest });
+}
+
+export interface BodyData {
+  weights: WeightEntry[];
+  trend: Trend | null;
+  estimate: Estimate | null;   // null until a body profile and a weigh-in exist
+  today: number;               // day number
+  days: DayTotals[];
+}
+
+/** Weigh-ins, today's trend and the expenditure estimate, from live data. */
+export function useBody(settings: NutritionSettings | undefined, now: number): BodyData | null {
+  const weights = useWeights();
+  const data = useNutritionDays();
+  if (!weights || !data || !settings) return null;
+  const today = dayNumber(localDay(now));
+  const trend = weightTrend(weights, today);
+  const estimate = settings.body ? estimateExpenditure(settings.body, weights, fullDayIntake(data.days), today) : null;
+  return { weights, trend, estimate, today, days: data.days };
 }
 
 /** Calorie and macro totals for each day with meals, newest first, from live data. */

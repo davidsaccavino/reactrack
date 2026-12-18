@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, exportAll, importAll, markExported, parseBundle, setMeta } from '../db';
 import { persistState, requestPersistence, type PersistState } from '../lib/storage';
-import { fmtTime } from '../hooks';
+import { fmtTime, forgetBody } from '../hooks';
 import { isNative, platform } from '../lib/platform';
 import { DEFAULT_REMINDER, parseReminder, type ReminderSettings } from '../lib/reminderSchedule';
 import { GLASS_KEY, parseGlassMode, type GlassMode } from '../lib/glass';
@@ -139,7 +139,7 @@ export function AboutCard() {
   const wipe = async () => {
     if (!confirm('Delete ALL local data? Export first if you want a backup.')) return;
     await Promise.all([db.products.clear(), db.eats.clear(), db.reactions.clear(), db.checkins.clear(),
-      db.recipes.clear(), db.meta.delete('knownAllergies')]);
+      db.recipes.clear(), db.weights.clear(), db.meta.delete('knownAllergies'), forgetBody()]);
     setMsg(isNative
       ? 'All data deleted from the app. Automatic backup files in the ReacTrack folder stay until you delete them there.'
       : 'All data deleted.');

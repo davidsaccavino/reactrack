@@ -5,6 +5,7 @@ import type { ModelState, OtherCause } from '../types';
 import { CLASS_LABEL, OTHER_CAUSES } from '../types';
 import { useCheckins, useEats, useNutrition, useNutritionDays, useReactions } from '../hooks';
 import { FoodDiary, NutritionSettingsCard, NutritionTile } from './NutritionCards';
+import { BodySection, BodySummary } from './BodyCards';
 import { fmtKcal, type NutritionSettings } from '../lib/nutrition';
 import type { KnownAllergy } from '../lib/allergies';
 import { checkinStreak, localDay, weekGrid } from '../lib/vizData';
@@ -211,6 +212,11 @@ export function DaysPage({ model, allergies }: { model?: ModelState; allergies?:
       {nutrition?.enabled && (
         <Topic id="diary" icon="pie" tone="meal" title="Food diary" defaultOpen summary={<DiarySummary settings={nutrition} now={d.now} />}>
           <FoodDiary settings={nutrition} now={d.now} />
+        </Topic>
+      )}
+      {nutrition?.enabled && (
+        <Topic id="body" icon="scale" title="Body" summary={<BodySummary settings={nutrition} now={d.now} />}>
+          <BodySection settings={nutrition} now={d.now} />
         </Topic>
       )}
       <Topic id="weeks" icon="flame" title="Your last four weeks" defaultOpen summary={s.weeks}>
