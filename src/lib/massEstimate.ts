@@ -12,6 +12,7 @@
 //     remaining mass over non-anchors with a Zipf-like decay over rank,
 //     then project onto the monotonic (non-increasing) constraint implied
 //     by label order, and renormalize.
+import { normalizeAdditiveNumbers } from './triggers';
 
 interface AnchorRule {
   pattern: RegExp;
@@ -32,11 +33,15 @@ const ANCHORS: AnchorRule[] = [
   { pattern: /\b(citric acid|ascorbic acid|malic acid|acidity regulator)\b/i, typical: 0.003, max: 0.01 },
   { pattern: /\b(vitamin|niacin|riboflavin|thiamin|folic|ferrous|reduced iron|zinc oxide)\b/i, typical: 0.0005, max: 0.002, early: true },
   { pattern: /\b(spices?|black pepper|turmeric|oregano|basil|cumin)\b/i, typical: 0.008, max: 0.02 },
-  { pattern: /\bsweetener|aspartame|sucralose|acesulfame|saccharin\b/i, typical: 0.0005, max: 0.002 },
+  { pattern: /\bsweetener|aspartame|sucralose|acesulfame|saccharin|cyclamate|\be95[0-5]\b|\be96[129]\b/i, typical: 0.0005, max: 0.002, early: true },
+  // any other additive given only by its number (not E14xx modified starches, which can be a main ingredient)
+  { pattern: /\be\d{3}\b/i,                                          typical: 0.002, max: 0.01, early: true },
 ];
 
-const anchorFor = (text: string): AnchorRule | undefined =>
-  ANCHORS.find(a => a.pattern.test(text));
+const anchorFor = (text: string): AnchorRule | undefined => {
+  const t = normalizeAdditiveNumbers(text);
+  return ANCHORS.find(a => a.pattern.test(t));
+};
 
 /**
  * Estimate mass fractions for an ordered ingredient list.
