@@ -170,12 +170,11 @@ export interface ModelState {
   groups: GroupSummary[];
   checks: GroupCheck[];      // the user's own suspected sensitivities, checked against their logs
   tests: TestSuggestion[];   // ways to separate a suspect from what it's usually eaten with
-  timing?: Timing[];
-  likelihoods?: ClassLikelihoods[]; // per kind of symptom: each food's chance of being involved, all foods at once         // onset times learned from this person's own logs (used in place of the general ones)
+  timing?: Timing[];         // onset times learned from this person's own logs (used in place of the general ones)
+  likelihoods?: ClassLikelihoods[]; // per kind of symptom: each food's chance of being involved, all foods at once
 }
 
-/** How long after eating this person's symptoms of one kind start, learned
- * from the meals of a food found for that kind. Hours. */
+/** One food's chance of being involved in one kind of symptom, from the all-foods model. */
 export interface FoodChance {
   group: string;
   label: string;
@@ -188,6 +187,8 @@ export interface ClassLikelihoods {
   foods: FoodChance[];       // foods with a chance of at least 2%, highest first
 }
 
+/** How long after eating this person's symptoms of one kind start, learned
+ * from the meals of a food found for that kind. Hours. */
 export interface Timing {
   symptomClass: SymptomClass;
   symptoms: SymptomKey[];    // the symptoms it applies to
