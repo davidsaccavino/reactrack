@@ -39,7 +39,7 @@
 
 import type {
   EatEvent, ReactionEvent, CheckIn, ModelState, Suspect, GroupSummary,
-  RiskAssessment, Product, SymptomClass, GroupCheck, ClassCounts, TestSuggestion,
+  RiskAssessment, Product, SymptomClass, GroupCheck, ClassCounts, TestSuggestion, SymptomKey, Timing,
 } from '../types';
 import { symptomDef, CLASS_OF, SYMPTOM_CLASSES } from '../types';
 import { GROUP_LABEL } from './triggers';
@@ -117,13 +117,13 @@ function kernel(dtHours: number, lo: number, hi: number): number {
 interface ReactionArrays {
   t: Float64Array; cls: Uint8Array; lo: Float64Array; hi: Float64Array; w: Float64Array;
 }
-function reactionArrays(reactions: ReactionEvent[]): ReactionArrays {
+function reactionArrays(reactions: ReactionEvent[], windows?: Partial<Record<SymptomKey, [number, number]>>): ReactionArrays {
   const n = reactions.length;
   const a: ReactionArrays = {
     t: new Float64Array(n), cls: new Uint8Array(n), lo: new Float64Array(n), hi: new Float64Array(n), w: new Float64Array(n),
   };
   reactions.forEach((r, i) => {
-    const [lo, hi] = symptomDef(r.symptom).windowHours;
+    const [lo, hi] = windows?.[r.symptom] ?? symptomDef(r.symptom).windowHours;
     a.t[i] = r.timestamp; a.cls[i] = CLASS_INDEX[CLASS_OF[r.symptom] ?? 'other'];
     a.lo[i] = lo; a.hi[i] = hi; a.w[i] = SEVERITY_WEIGHT[r.severity] ?? 1;
   });
@@ -231,9 +231,29 @@ function quantile(sorted: number[], q: number): number {
   return sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(q * (sorted.length - 1))))];
 }
 
+/**
+ * Runs the analysis, then, if it found a food for a kind of symptom, learns
+ * how long after eating this person's symptoms of that kind start (from the
+ * found food's meals) and runs it again with those times in place of the
+ * general ones. Someone whose gut symptoms always start within 3 hours then
+ * has a 3 pm stomach ache weighed against lunch, not breakfast.
+ */
 export function trainModel(
   eatsIn: EatEvent[], reactionsIn: ReactionEvent[], checkins: CheckIn[] = [],
   checkGroups: string[] = [],
+): ModelState {
+  const first = trainCore(eatsIn, reactionsIn, checkins, checkGroups);
+  if (!first.ready || !first.timing?.length) return first;
+  const windows: Partial<Record<SymptomKey, [number, number]>> = {};
+  for (const t of first.timing) for (const k of t.symptoms) windows[k] = [t.lo, t.hi];
+  const second = trainCore(eatsIn, reactionsIn, checkins, checkGroups, windows);
+  second.timing = first.timing;
+  return second;
+}
+
+function trainCore(
+  eatsIn: EatEvent[], reactionsIn: ReactionEvent[], checkins: CheckIn[],
+  checkGroups: string[], windows?: Partial<Record<SymptomKey, [number, number]>>,
 ): ModelState {
   const foods = [...eatsIn].sort((a, b) => a.timestamp - b.timestamp);
   // The unit of analysis is the sitting, not the single food: foods eaten
@@ -333,7 +353,7 @@ export function trainModel(
   const anyFeature = new Map(features.map((f, fi) => [f, fi] as const).filter(([f]) => f.minGrams === 0)
     .map(([f, fi]) => [f.group, fi]));
 
-  const ra = reactionArrays(reactions);
+  const ra = reactionArrays(reactions, windows);
   const classReactions = new Array<number>(NC).fill(0);
   for (const c of ra.cls) classReactions[c]++;
 
@@ -630,8 +650,77 @@ export function trainModel(
   base.suspects = suspects;
   finishChecks(nullCredits, excluded, suspects);
   base.tests = suggestTests(foods, suspects, reactions);
+  if (!windows) base.timing = learnTiming(eats, times, reactions, ra, suspects, amt, shifts, t0, span);
   return base;
 }
+
+/**
+ * How long after eating this person's symptoms start, per kind of symptom,
+ * from the meals of a food already found for that kind. For each symptom,
+ * the times since every such meal in the last two days are counted on a log
+ * scale; the same count with the symptoms moved by whole days (the chance
+ * check's shifts) says how many of those times come from meals that just
+ * happen to be nearby, and what is left over is the onset. The window becomes
+ * the middle 80% of it, widened to twice as wide on each side, and is kept only when
+ * at least TIMING.minExcess symptoms' worth is left over and the window
+ * differs clearly from the general one.
+ */
+function learnTiming(
+  eats: EatEvent[], times: Float64Array, reactions: ReactionEvent[], ra: ReactionArrays, suspects: Suspect[],
+  amt: (i: number, name: string) => number, shifts: number[], t0: number, span: number,
+): Timing[] {
+  const out: Timing[] = [];
+  const { bins, minH, maxH } = TIMING;
+  const lmin = Math.log(minH), lmax = Math.log(maxH);
+  const bin = (h: number) => Math.min(bins - 1, Math.floor(((Math.log(h) - lmin) / (lmax - lmin)) * bins));
+  SYMPTOM_CLASSES.forEach((cls, c) => {
+    const groups = [...new Set(suspects.filter(s => s.symptomClass === cls).flatMap(s => s.groups))];
+    if (!groups.length) return;
+    const meal = Uint8Array.from(eats.map((_, i) => (groups.some(g => amt(i, g) > 0) ? 1 : 0)));
+    const count = (shift: number) => {
+      const h = new Float64Array(bins);
+      for (let r = 0; r < ra.t.length; r++) {
+        if (ra.cls[r] !== c) continue;
+        let t = ra.t[r];
+        if (shift) t = t0 + ((t - t0 + shift * DAY) % span);
+        // the latest such meal before the symptom only
+        const lim = Math.min(maxH, 2 * ra.hi[r]);
+        for (let i = lowerBound(times, t - minH * HOUR) - 1; i >= 0 && times[i] >= t - lim * HOUR; i--) {
+          if (meal[i]) { h[bin((t - times[i]) / HOUR)]++; break; }
+        }
+      }
+      return h;
+    };
+    const obsH = count(0);
+    const nullH = new Float64Array(bins);
+    for (const sh of shifts) { const h = count(sh); for (let b = 0; b < bins; b++) nullH[b] += h[b] / shifts.length; }
+    const excess = Array.from(obsH, (v, b) => Math.max(0, v - nullH[b]));
+    const total = excess.reduce((a, b) => a + b, 0);
+    if (total < TIMING.minExcess) return;
+    const q = (p: number) => {
+      let acc = 0;
+      for (let b = 0; b < bins; b++) {
+        acc += excess[b];
+        if (acc >= p * total) {
+          const frac = excess[b] ? 1 - (acc - p * total) / excess[b] : 0.5;
+          return Math.exp(lmin + ((b + frac) / bins) * (lmax - lmin));
+        }
+      }
+      return maxH;
+    };
+    const lo = Math.max(minH, q(0.1) / 2), hi = Math.min(maxH, q(0.9) * 2);
+    const symptoms = [...new Set(reactions.filter(r => CLASS_OF[r.symptom] === cls).map(r => r.symptom))]
+      // a symptom whose general window doesn't overlap the learned one (constipation) keeps its own
+      .filter(k => { const [a, b] = symptomDef(k).windowHours; return a < hi && b > lo; });
+    if (!symptoms.length) return;
+    const differs = symptoms.some(k => { const [a, b] = symptomDef(k).windowHours; return Math.abs(Math.log(hi / lo) - Math.log(b / a)) > Math.log(1.5); });
+    if (!differs) return;
+    out.push({ symptomClass: cls, symptoms, lo, hi, median: q(0.5), basis: total });
+  });
+  return out;
+}
+
+export const TIMING = { bins: 24, minH: 0.1, maxH: 48, minExcess: 20 };
 
 /** Foods logged within ENGINE.sittingMinutes of a sitting's first food, merged
  * into one meal (amounts added). Quick logs and unscanned foods stay apart. */

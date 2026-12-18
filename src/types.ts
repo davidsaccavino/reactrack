@@ -169,6 +169,17 @@ export interface ModelState {
   groups: GroupSummary[];
   checks: GroupCheck[];      // the user's own suspected sensitivities, checked against their logs
   tests: TestSuggestion[];   // ways to separate a suspect from what it's usually eaten with
+  timing?: Timing[];         // onset times learned from this person's own logs (used in place of the general ones)
+}
+
+/** How long after eating this person's symptoms of one kind start, learned
+ * from the meals of a food found for that kind. Hours. */
+export interface Timing {
+  symptomClass: SymptomClass;
+  symptoms: SymptomKey[];    // the symptoms it applies to
+  lo: number; hi: number;    // the window used in place of the general one
+  median: number;            // typical onset
+  basis: number;             // about how many symptoms it was learned from
 }
 
 /**
