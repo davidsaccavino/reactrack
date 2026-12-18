@@ -168,7 +168,7 @@ export function MealSheet({ onDone, onScan }: { onDone: () => void; onScan: () =
   const logMeal = async () => {
     const t = whenToTime(when);
     const name = mealNote.trim() || (place === 'out' ? 'Meal out' : 'Home-cooked meal');
-    let id: number;
+    let id: number | undefined;
     if (picked.length) {
       id = await db.eats.add({
         barcode: 'quick', productName: name, timestamp: t, portionGrams: 0,

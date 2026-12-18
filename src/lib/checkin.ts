@@ -21,8 +21,9 @@ export async function checkInDay(day: string): Promise<() => Promise<void>> {
 }
 
 /** Undo for a row the person just added: delete it again. */
-export function undoAdd(table: 'eats' | 'reactions', id: number) {
+export function undoAdd(table: 'eats' | 'reactions', id: number | undefined) {
   return async () => {
+    if (id == null) return;
     await db.table(table).delete(id);
     await noteUserWrite();
   };
