@@ -1,5 +1,6 @@
 // Open Food Facts client + normalization into our Product shape.
 import type { Product, IngredientInfo } from '../types';
+import { servingWords } from './servings';
 import { groupsForIngredient, groupsForAllergenTags, GROUP_LABEL } from './triggers';
 import { estimateMassFractions } from './massEstimate';
 import { OFF_USER_AGENT } from './appInfo';
@@ -150,6 +151,7 @@ export async function lookupProduct(barcode: string): Promise<Product | null> {
     brand: p.brands || undefined,
     imageUrl: p.image_front_small_url || p.image_front_url || undefined,
     servingGrams,
+    servingText: servingWords(p.serving_size),
     ingredients,
     ingredientTree: tree.length ? tree : undefined,
     allergenTags,

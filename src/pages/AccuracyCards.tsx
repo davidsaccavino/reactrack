@@ -6,6 +6,8 @@ import { useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, noteUserWrite } from '../db';
 import type { DoseSteps, ModelState, RiskPrediction, SymptomClass } from '../types';
+import type { Threshold } from '../lib/threshold';
+import { everyday, servingUnit, thirdsLabels } from '../lib/servings';
 import { CLASS_LABEL } from '../types';
 import type { KnownAllergy } from '../lib/allergies';
 import { planGuidedTests, testProgress, type GuidedTest } from '../lib/guided';
@@ -90,19 +92,60 @@ export function TimingCard({ model }: { model: ModelState }) {
 }
 
 /** Symptom rate after smaller, middle and larger amounts of a linked food. */
-export function DoseBars({ dose }: { dose: DoseSteps }) {
+export function DoseBars({ dose, groups }: { dose: DoseSteps; groups: string[] }) {
+  const eats = useEats();
   const rates = dose.steps.map(s => s.followed / s.meals);
   const top = Math.max(...rates, 0.01);
-  const names = ['Smaller', 'Middle', 'Larger'];
+  let names = ['Smaller', 'Middle', 'Larger'], caption = '';
+  if (dose.basis === 'size') {
+    names = ['Less than usual', 'Usual', 'More than usual'];
+    caption = 'By the size you picked when logging';
+  } else if (dose.cuts && eats) {
+    const unit = servingUnit(groups, dose.cuts[1], eats);
+    if (unit) ({ labels: names, caption } = thirdsLabels(dose.cuts, unit));
+  }
   return (
     <div className="dose" role="img"
-      aria-label={`Symptoms after smaller, middle and larger amounts: ${rates.map(pct).join(', ')}${dose.rising ? '. More of it, more often.' : ''}`}>
+      aria-label={`How often symptoms followed: ${rates.map((r, i) => `${names[i]}, ${pct(r)}`).join('; ')}${caption ? ` (${lower(caption)})` : ''}${dose.rising ? '. More of it, more often.' : ''}`}>
       <div className="dose-bars" aria-hidden="true">
         {rates.map((r, i) => (
           <span key={i}><i style={{ height: `${Math.max(4, (r / top) * 100)}%` }} className={dose.rising ? 'up' : ''} /><b>{pct(r)}</b><em>{names[i]}</em></span>
         ))}
       </div>
-      <div className="muted small">{dose.rising ? 'More of it, more often: a sign the link is real.' : 'Symptoms after smaller and larger amounts.'}</div>
+      {caption && <div className="dose-caption small" aria-hidden="true">{caption}</div>}
+      <div className="muted small">{dose.rising ? 'More of it, more often: a sign the link is real.' : 'How often symptoms followed smaller and larger amounts.'}</div>
+    </div>
+  );
+}
+
+/** The amount from which symptoms start to follow a food, as a step: low chance under it, higher from it on. */
+export function ThresholdStep({ th, groups, symptom }: { th: Threshold; groups: string[]; symptom: string }) {
+  const eats = useEats();
+  if (!eats) return null;
+  const unit = servingUnit(groups, th.from, eats);
+  if (!unit) return null;
+  const upTo = everyday(th.upTo, unit), from = everyday(th.from, unit);
+  // log amount axis from a third of the smallest to three times the largest amount shown
+  const x0 = Math.log(Math.min(th.upTo, th.lo) / 3), x1 = Math.log(Math.max(th.from, th.hi) * 3);
+  const X = (g: number) => 8 + (284 * (Math.log(g) - x0)) / (x1 - x0);
+  const top = Math.max(th.above, 0.05);
+  const Y = (p: number) => 58 - (50 * p) / top;
+  const xs = X(th.grams);
+  return (
+    <div className="threshold" role="img"
+      aria-label={`Symptoms start from about ${from}. Up to ${upTo}: ${pct(th.below)} of meals. From ${from}: ${pct(th.above)}.`}>
+      <div className="th-head"><Icon name="alert" size={16} /> Symptoms start from about {from}</div>
+      <svg viewBox="0 0 300 64" aria-hidden="true" preserveAspectRatio="none">
+        <rect className="th-band" x={X(th.lo)} y={4} width={Math.max(2, X(th.hi) - X(th.lo))} height={56} rx={4} />
+        <line className="th-axis" x1={8} x2={292} y1={60} y2={60} />
+        <path className="th-step" d={`M8 ${Y(th.below)} H${xs} V${Y(th.above)} H292`} />
+        <circle className="th-dot" cx={xs} cy={Y(th.above)} r={4} />
+      </svg>
+      <div className="th-labels" aria-hidden="true">
+        <span><b>{pct(th.below)}</b> up to {upTo}</span>
+        <span className="hi"><b>{pct(th.above)}</b> from {from}</span>
+      </div>
+      <div className="muted small">How often {symptom} followed a meal, by how much of it was in the meal. The shaded part is where the switch most likely is.</div>
     </div>
   );
 }

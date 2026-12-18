@@ -7,12 +7,16 @@ import { scoreProduct } from '../lib/inference';
 import { GROUP_LABEL } from '../lib/triggers';
 import { fmtGrams, toLocalInput, fromLocalInput } from '../hooks';
 import type { Product, ModelState, RiskAssessment } from '../types';
+import { CLASS_LABEL } from '../types';
 import { checkProductAllergies, type KnownAllergy } from '../lib/allergies';
 import { scanSummary, type ScanSummary } from '../lib/scanSummary';
 import Icon, { TONE_ICON, ToneBadge } from '../components/Icon';
 import { PredictionBars } from './AccuracyCards';
+import { scanLimits } from '../lib/scanLimits';
+import { everyday } from '../lib/servings';
 import { celebrate, haptic } from '../lib/feel';
 import { undoAdd } from '../lib/checkin';
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 type Phase =
   | { kind: 'scanning' }
@@ -167,6 +171,9 @@ function ProductResult({ product, model, allergies, justLogged, onLogged, onResc
   const risk: RiskAssessment | null = model ? scoreProduct(model, product, portion) : null;
   const allergyCheck = allergies.length ? checkProductAllergies(product, portion, allergies) : null;
   const summary = scanSummary(allergyCheck, risk);
+  const limits = model ? scanLimits(model, product).filter(l => l.servings <= 6) : [];
+  const limitGrams = limits.length ? limits[0].productGrams : Infinity;
+  const perServing = { one: 'serving', many: 'servings', grams: serving };
   const ateBtn = useRef<HTMLButtonElement>(null);
 
   const logEat = async () => {
@@ -217,14 +224,30 @@ function ProductResult({ product, model, allergies, justLogged, onLogged, onResc
             onChange={e => setPortion(Math.max(1, Number(e.target.value) || 0))} />
         </label>
         <div className="portion-pick">
-          {[0.5, 1, 2].map(m => (
-            <button key={m} className={portion === Math.round(serving * m) ? 'sel' : ''}
-              onClick={() => { haptic(); setPortion(Math.round(serving * m)); }}>
-              <span className="pp-plate" style={{ transform: `scale(${0.55 + 0.3 * Math.sqrt(m)})` }} />
-              {m === 1 ? `1 serving (${serving} g)` : m === 0.5 ? '½ serving' : '2 servings'}
-            </button>
-          ))}
+          {[0.5, 1, 2].map(m => {
+            const g = Math.round(serving * m);
+            const over = g >= limitGrams;
+            return (
+              <button key={m} className={`${portion === g ? 'sel' : ''}${over ? ' over' : ''}`}
+                aria-label={`${m === 1 ? '1 serving' : m === 0.5 ? 'Half a serving' : '2 servings'}${over ? ', past where symptoms start for you' : ''}`}
+                onClick={() => { haptic(); setPortion(g); }}>
+                <span className="pp-plate" style={{ transform: `scale(${0.55 + 0.3 * Math.sqrt(m)})` }} />
+                {m === 1 ? `1 serving${product.servingText ? ` · ${product.servingText}` : ` (${serving} g)`}` : m === 0.5 ? '½ serving' : '2 servings'}
+                {over && <span className="pp-warn" aria-hidden="true"><Icon name="alert" size={14} /></span>}
+              </button>
+            );
+          })}
         </div>
+        {limits.map(l => (
+          <div key={l.symptomClass + l.label} className="threshold-note small">
+            <Icon name="alert" size={16} />
+            <span>
+              {cap(CLASS_LABEL[l.symptomClass])} tend to follow from about <b>{everyday(l.productGrams, perServing)}</b> of
+              this, because of the {l.label.toLowerCase()} in it: {Math.round(l.above * 100)}% of the time from that
+              much, {Math.round(l.below * 100)}% under it.{portion >= l.productGrams ? ' The amount above is past that.' : ''}
+            </span>
+          </div>
+        ))}
         {!justLogged && (
           <label className="field">When did you eat it?
             <input type="datetime-local" value={when} max={toLocalInput(Date.now())}
