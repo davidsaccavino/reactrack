@@ -503,9 +503,13 @@ img.prod-img { width: 68px; height: 68px; object-fit: contain; border-radius: 18
 .dots.focus i.hit { background: var(--symptom); border-color: var(--symptom); }
 .dots.base i.hit { background: var(--muted); border-color: var(--muted); }
 .compare-row { margin-bottom: 12px; }
-.compare-row .cr-label { font-size: 0.85rem; font-weight: 650; display: flex; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
-.compare-row .cr-label span:last-child { color: var(--muted); font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.compare-row .cr-scale { font-size: 0.72rem; color: var(--muted); margin-top: 4px; }
+/* A label with its value at the right edge. Not tied to .compare-row: the
+   chances, tests, timing and scan cards use it on its own too. */
+.cr-label { font-size: 0.85rem; font-weight: 650; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 6px; }
+.cr-label > span:first-child { min-width: 0; display: inline-flex; align-items: center; gap: 6px; }
+.cr-label > span:first-child svg { flex: none; }
+.cr-label > span:last-child { color: var(--muted); font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.cr-scale { font-size: 0.72rem; color: var(--muted); margin-top: 4px; }
 
 .multiplier { display: flex; align-items: baseline; gap: 8px; margin: 6px 0 2px; flex-wrap: wrap; }
 .multiplier .mx { font-size: 2.6rem; font-weight: 850; letter-spacing: -1.5px; line-height: 1; color: var(--symptom); font-variant-numeric: tabular-nums; }

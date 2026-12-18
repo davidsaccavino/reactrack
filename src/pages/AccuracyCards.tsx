@@ -5,11 +5,11 @@
 import { useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, noteUserWrite } from '../db';
-import type { DoseSteps, ModelState, RiskPrediction, SymptomClass } from '../types';
+import type { DoseSteps, ModelState, RiskPrediction, SymptomClass, TestSuggestion } from '../types';
 import type { Threshold } from '../lib/threshold';
 import { everyday, servingUnit, thirdsLabels } from '../lib/servings';
 import { CLASS_LABEL } from '../types';
-import type { KnownAllergy } from '../lib/allergies';
+import { checkProductAllergies, type KnownAllergy } from '../lib/allergies';
 import { planGuidedTests, testProgress, type GuidedTest } from '../lib/guided';
 import { useEats, useReactions } from '../hooks';
 import Icon, { type IconName } from '../components/Icon';
@@ -19,6 +19,8 @@ const CLASS_ICON: Record<SymptomClass, IconName> = { gi: 'gut', skin: 'skin', ne
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+/** "Milk / dairy" -> "milk / dairy" mid-sentence, keeping acronyms like "MSG". */
+const lowerName = (s: string) => /^[A-Z]{2}/.test(s) ? s : lower(s);
 // what to call a food, or a total built up over the day, in a sentence
 const LOAD_NAME: Record<string, string> = { 'load:histamine': 'histamine-rich foods', 'load:fodmap': 'high-FODMAP foods' };
 const nameOf = (group: string, label: string) => LOAD_NAME[group] ?? lower(label);
@@ -151,24 +153,60 @@ export function ThresholdStep({ th, groups, symptom }: { th: Threshold; groups: 
 }
 
 const STARTED_KEY = 'guidedTests';
+const NO_TESTS: TestSuggestion[] = [];
+// The test as it stood when the person started it, so a started "go without"
+// test stays on screen (and keeps counting) even if new logs move it out of the plan.
+const STARTED_TESTS_KEY = 'guidedTestsStarted';
 
-/** Tests that would settle what is still unclear, with progress once started. */
+/**
+ * Every test in one place: tests the person has started first, then the ones
+ * ReacTrack suggests (guided tests, then eating a co-eaten food apart from a
+ * suspect, then telling apart two foods that always come together).
+ */
 export function GuidedTestsCard({ model, allergies }: { model: ModelState; allergies?: KnownAllergy[] }) {
   const eats = useEats();
   const reactions = useReactions();
   const started = useLiveQuery(async () => ((await db.meta.get(STARTED_KEY))?.value ?? {}) as Record<string, number>, []);
-  const avoid = (allergies ?? []).filter(a => a.kind === 'diagnosed').map(a => a.group).filter((g): g is string => !!g);
+  const snapshots = useLiveQuery(async () => ((await db.meta.get(STARTED_TESTS_KEY))?.value ?? {}) as Record<string, GuidedTest>, []);
+  const diagnosed = (allergies ?? []).filter(a => a.kind === 'diagnosed');
+  const avoid = diagnosed.map(a => a.group).filter((g): g is string => !!g);
   const plan = useMemo(() => (eats && reactions ? planGuidedTests(model, eats, reactions, avoid) : []),
     [model, eats, reactions, avoid.join('|')]);
-  if (!eats || !reactions || !started) return null;
-  if (!plan.length) {
+  const others = useSafeTestSuggestions(model.suspects.length ? model.tests ?? NO_TESTS : NO_TESTS, diagnosed);
+  if (!eats || !reactions || !started || !snapshots || !others) return null;
+
+  // A started "go without" test stays even if new logs move it out of the plan;
+  // leaving a food out is always safe. An "eat" test only shows while the plan
+  // still offers it, so its safety checks (allergy list, severe reactions,
+  // linked foods) keep applying.
+  const active = Object.keys(started)
+    .map(id => plan.find(t => t.id === id) ?? (snapshots[id]?.kind === 'skip' ? snapshots[id] : undefined))
+    .filter((t): t is GuidedTest => !!t)
+    .sort((a, b) => started[a.id] - started[b.id]);
+  const suggested = plan.filter(t => !started[t.id]);
+  if (!active.length && !suggested.length && !others.length) {
     return <div className="card muted small">Nothing needs a test right now. When a food's chance is in the middle, a short test that would settle it shows here.</div>;
   }
-  const save = async (next: Record<string, number>) => { await db.meta.put({ key: STARTED_KEY, value: next }); await noteUserWrite(); };
+  const save = async (next: Record<string, number>, nextSnaps: Record<string, GuidedTest>) => {
+    await db.meta.put({ key: STARTED_KEY, value: next });
+    await db.meta.put({ key: STARTED_TESTS_KEY, value: nextSnaps });
+    await noteUserWrite();
+  };
+  const start = (t: GuidedTest) => save({ ...started, [t.id]: Date.now() }, { ...snapshots, [t.id]: t });
+  const stop = (t: GuidedTest) => {
+    const n = { ...started }, sn = { ...snapshots };
+    delete n[t.id]; delete sn[t.id];
+    save(n, sn);
+  };
+  const item = (t: GuidedTest) => <GuidedTestItem key={t.id} t={t} startedAt={started[t.id]} eats={eats}
+    onStart={() => start(t)} onStop={() => stop(t)} />;
+  const more = suggested.length + others.length;
   return <>
-    {plan.map(t => <GuidedTestItem key={t.id} t={t} startedAt={started[t.id]} eats={eats}
-      onStart={() => save({ ...started, [t.id]: Date.now() })}
-      onStop={() => { const n = { ...started }; delete n[t.id]; save(n); }} />)}
+    {active.length > 0 && <h2 style={{ marginTop: 4 }}>{active.length === 1 ? 'Your test' : 'Your tests'}</h2>}
+    {active.map(item)}
+    {active.length > 0 && more > 0 && <h2>More you could try</h2>}
+    {suggested.map(item)}
+    {others.map((t, i) => <TestCard key={`${t.kind}:${t.symptomClass}:${t.suspectGroups.join('+')}:${t.barcode ?? i}`} t={t} />)}
   </>;
 }
 
@@ -254,4 +292,88 @@ export function PredictionBars({ predictions }: { predictions: RiskPrediction[] 
       ))}
     </div>
   );
+}
+
+/**
+ * Ways to tell apart foods the logs can't separate. An "apart" suggestion is a
+ * food that is nearly always eaten at the same sitting as a suspect: eating it
+ * without the suspect shows whether it plays a part. It's only shown when the
+ * food's label is free of every diagnosed allergy (and the engine already
+ * checked it has no suspect group). An "aliased" suggestion (two groups that
+ * always come together) means eating one of the suspects, so it's left out
+ * when either is diagnosed or a symptom of that kind was logged as severe.
+ */
+function useSafeTestSuggestions(tests: TestSuggestion[], diagnosed: KnownAllergy[]): TestSuggestion[] | undefined {
+  const safeBarcodes = useLiveQuery(async () => {
+    const ok = new Set<string>();
+    for (const t of tests) {
+      if (t.kind !== 'apart' || !t.barcode) continue;
+      const p = await db.products.get(t.barcode);
+      if (!p) continue;
+      const r = checkProductAllergies(p, 0, diagnosed);
+      if (r.hits.length === 0 && (diagnosed.length === 0 || r.level === 'green')) ok.add(t.barcode);
+    }
+    return ok;
+  }, [tests, diagnosed.map(a => `${a.group}:${a.text}`).join('|')]);
+  if (!safeBarcodes) return undefined;
+  const diagnosedGroups = new Set(diagnosed.map(a => a.group).filter(Boolean));
+  return tests.filter(t => t.kind === 'apart'
+    ? !!t.barcode && safeBarcodes.has(t.barcode)
+    : !t.severe && !t.suspectGroups.some(g => diagnosedGroups.has(g)));
+}
+
+function TestCard({ t }: { t: TestSuggestion }) {
+  const suspect = t.suspectLabels.map(lowerName).join(' + ');
+  const sym = CLASS_LABEL[t.symptomClass];
+  if (t.kind === 'apart') {
+    const food = t.foodName ?? 'this food';
+    const withText = t.withFoods?.length ? t.withFoods.join(' or ') : `food with ${suspect}`;
+    return (
+      <div className="card appear">
+        <div className="card-head">
+          <span className="card-icon"><Icon name="sparkle" size={20} /></span>
+          <h3>Try {food} without {withText}</h3>
+        </div>
+        <TogetherApart together={t.nTogether ?? 0} apart={t.nApart ?? 0} />
+        <div className="small">
+          You had {food} at the same meal as {suspect} {t.nTogether} time{t.nTogether === 1 ? '' : 's'}
+          {t.nApart ? `, and without it only ${t.nApart}` : ', and never without it'}. ReacTrack counts your {sym} toward{' '}
+          {suspect}, but it can't fully rule out {food}. Eat it a few times this week at meals with no {suspect}{' '}
+          and log as usual. If no {sym} follow, that points away from {food}.
+        </div>
+      </div>
+    );
+  }
+  const [a, b] = t.suspectLabels.map(lowerName);
+  return (
+    <div className="card appear">
+      <div className="card-head">
+        <span className="card-icon"><Icon name="sparkle" size={20} /></span>
+        <h3>Find out which: {t.suspectLabels.join(' or ')}</h3>
+      </div>
+      <div className="small">
+        You've almost always eaten {a} and {b} together, so your logs can't tell which one goes with your {sym}.
+        If neither has given you a serious reaction, have a meal with {a} but no {b}, then a few days later one with{' '}
+        {b} but no {a}, and log both. A doctor or dietitian can help plan this.
+      </div>
+    </div>
+  );
+}
+
+/** Meals with the food at the same sitting as the suspect vs. on its own, as dots. */
+function TogetherApart({ together, apart }: { together: number; apart: number }) {
+  const row = (label: string, n: number, color: string) => (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
+      <span className="muted small" style={{ width: 92, flex: 'none' }}>{label}</span>
+      <div className="dots" style={{ flex: 1 }}>
+        {Array.from({ length: Math.min(n, 24) }, (_, i) => <i key={i} style={{ background: color, borderColor: color }} />)}
+        {n === 0 && <span className="muted small">never</span>}
+      </div>
+      <b className="num small">{n}</b>
+    </div>
+  );
+  return <div style={{ margin: '4px 0 10px' }}>
+    {row('Together', together, 'var(--symptom)')}
+    {row('On its own', apart, 'var(--meal)')}
+  </div>;
 }

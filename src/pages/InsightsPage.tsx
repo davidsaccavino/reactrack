@@ -1,8 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import { useLiveQuery } from 'dexie-react-hooks';
-import type { EatEvent, ModelState, Suspect, GroupCheck, ClassCounts, SymptomClass, TestSuggestion } from '../types';
+import type { EatEvent, ModelState, Suspect, GroupCheck, ClassCounts, SymptomClass } from '../types';
 import { CLASS_LABEL } from '../types';
-import { db } from '../db';
 import { fmtGrams, useCheckins, useEats, useNutrition, useReactions } from '../hooks';
 import { patternName } from '../lib/mealPatterns';
 import { isNative } from '../lib/platform';
@@ -10,7 +8,7 @@ import { buildDoctorReport } from '../lib/doctorReport';
 import { rankLinks, rateRatio, strengthOf, STRENGTH_LEVEL, STRENGTH_MEANS, STRENGTH_MEANS_CHANCE, STRENGTH_WORD } from '../lib/stats';
 import { DoseBars, ThresholdStep } from './AccuracyCards';
 import { everyday, servingUnit } from '../lib/servings';
-import { allergyName, checkProductAllergies, groupName, type KnownAllergy } from '../lib/allergies';
+import { allergyName, groupName, type KnownAllergy } from '../lib/allergies';
 import { GROUP_LABEL } from '../lib/triggers';
 import Icon, { ToneBadge, type IconName, type Tone } from '../components/Icon';
 import { CompareDots, Rings, StrengthScale, TimesStrip, type RingPart } from '../components/viz';
@@ -25,12 +23,11 @@ export const CLASS_ICON: Record<SymptomClass, IconName> = { gi: 'gut', skin: 'sk
 /**
  * The results part of the home screen: learning rings until there's enough
  * to go on, then each linked food as a picture, the user's own suspected
- * allergies checked against their logs, tests that would settle a tie, and
- * the doctor report.
+ * allergies checked against their logs, and the doctor report. Tests that
+ * would settle a tie are all in one place, the tests topic (GuidedTestsCard).
  */
-export default function ResultsSection({ model, allergies }: { model?: ModelState; allergies?: KnownAllergy[] }) {
+export default function ResultsSection({ model }: { model?: ModelState }) {
   if (!model) return null;
-  const diagnosed = (allergies ?? []).filter(a => a.kind === 'diagnosed');
 
   return (
     <>
@@ -52,7 +49,6 @@ export default function ResultsSection({ model, allergies }: { model?: ModelStat
       {model.suspects.length > 0 && <>
         <h2>Linked to your symptoms</h2>
         {rankLinks(model.suspects).map((s, i) => <LinkCard key={`${s.groups.join('+')}-${s.symptomClass}`} s={s} nShuffles={model.nPermutations} delay={i * 80} />)}
-        <TestSuggestions tests={model.tests ?? []} diagnosed={diagnosed} />
       </>}
 
       {!!model.patterns?.length && <>
@@ -356,94 +352,6 @@ function CheckCard({ allergy, check, model }: { allergy: KnownAllergy; check?: G
       {elsewhere}
     </div>
   );
-}
-
-/**
- * Ways to tell apart foods the logs can't separate. An "apart" suggestion is a
- * food that is nearly always eaten at the same sitting as a suspect: eating it
- * without the suspect shows whether it plays a part. It's only shown when the
- * food's label is free of every diagnosed allergy (and the engine already
- * checked it has no suspect group). An "aliased" suggestion (two groups that
- * always come together) means eating one of the suspects, so it's left out
- * when either is diagnosed or a symptom of that kind was logged as severe.
- */
-function TestSuggestions({ tests, diagnosed }: { tests: TestSuggestion[]; diagnosed: KnownAllergy[] }) {
-  const safeBarcodes = useLiveQuery(async () => {
-    const ok = new Set<string>();
-    for (const t of tests) {
-      if (t.kind !== 'apart' || !t.barcode) continue;
-      const p = await db.products.get(t.barcode);
-      if (!p) continue;
-      const r = checkProductAllergies(p, 0, diagnosed);
-      if (r.hits.length === 0 && (diagnosed.length === 0 || r.level === 'green')) ok.add(t.barcode);
-    }
-    return ok;
-  }, [tests, diagnosed.map(a => `${a.group}:${a.text}`).join('|')]);
-  const diagnosedGroups = new Set(diagnosed.map(a => a.group).filter(Boolean));
-  const shown = tests.filter(t => t.kind === 'apart'
-    ? !!t.barcode && !!safeBarcodes?.has(t.barcode)
-    : !t.severe && !t.suspectGroups.some(g => diagnosedGroups.has(g)));
-  if (shown.length === 0) return null;
-  return <>
-    <h2>Tests that would make this clearer</h2>
-    {shown.map((t, i) => <TestCard key={i} t={t} />)}
-  </>;
-}
-
-function TestCard({ t }: { t: TestSuggestion }) {
-  const suspect = t.suspectLabels.map(lower).join(' + ');
-  const sym = CLASS_LABEL[t.symptomClass];
-  if (t.kind === 'apart') {
-    const food = t.foodName ?? 'this food';
-    const withText = t.withFoods?.length ? t.withFoods.join(' or ') : `food with ${suspect}`;
-    return (
-      <div className="card appear">
-        <div className="card-head">
-          <span className="card-icon"><Icon name="sparkle" size={20} /></span>
-          <h3>Try {food} without {withText}</h3>
-        </div>
-        <TogetherApart together={t.nTogether ?? 0} apart={t.nApart ?? 0} />
-        <div className="small">
-          You had {food} at the same meal as {suspect} {t.nTogether} time{t.nTogether === 1 ? '' : 's'}
-          {t.nApart ? `, and without it only ${t.nApart}` : ', and never without it'}. ReacTrack counts your {sym} toward{' '}
-          {suspect}, but it can't fully rule out {food}. Eat it a few times this week at meals with no {suspect}{' '}
-          and log as usual. If no {sym} follow, that points away from {food}.
-        </div>
-      </div>
-    );
-  }
-  const [a, b] = t.suspectLabels.map(lower);
-  return (
-    <div className="card appear">
-      <div className="card-head">
-        <span className="card-icon"><Icon name="sparkle" size={20} /></span>
-        <h3>Find out which: {t.suspectLabels.join(' or ')}</h3>
-      </div>
-      <div className="small">
-        You've almost always eaten {a} and {b} together, so your logs can't tell which one goes with your {sym}.
-        If neither has given you a serious reaction, have a meal with {a} but no {b}, then a few days later one with{' '}
-        {b} but no {a}, and log both. A doctor or dietitian can help plan this.
-      </div>
-    </div>
-  );
-}
-
-/** Meals with the food at the same sitting as the suspect vs. on its own, as dots. */
-function TogetherApart({ together, apart }: { together: number; apart: number }) {
-  const row = (label: string, n: number, color: string) => (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-      <span className="muted small" style={{ width: 92, flex: 'none' }}>{label}</span>
-      <div className="dots" style={{ flex: 1 }}>
-        {Array.from({ length: Math.min(n, 24) }, (_, i) => <i key={i} style={{ background: color, borderColor: color }} />)}
-        {n === 0 && <span className="muted small">never</span>}
-      </div>
-      <b className="num small">{n}</b>
-    </div>
-  );
-  return <div style={{ margin: '4px 0 10px' }}>
-    {row('Together', together, 'var(--symptom)')}
-    {row('On its own', apart, 'var(--meal)')}
-  </div>;
 }
 
 /** One-page PDF of suspects, ranges and a symptom timeline, made on the device. */
