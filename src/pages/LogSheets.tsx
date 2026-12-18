@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { db, noteUserWrite } from '../db';
-import { CLASS_OF, SYMPTOMS, type SymptomKey } from '../types';
+import { CLASS_OF, SYMPTOMS, type SymptomKey, type PortionSize } from '../types';
 import { useEats, useKnownAllergies, fmtTime, toLocalInput, fromLocalInput, eatDetail } from '../hooks';
 import { COMMON_ALLERGIES, COMMON_SENSITIVITIES, groupName } from '../lib/allergies';
 import { exposuresForPortion } from '../lib/off';
@@ -130,6 +130,7 @@ export function MealSheet({ onDone, onScan }: { onDone: () => void; onScan: () =
   const [place, setPlace] = useState<'home' | 'out'>('home');
   const [picked, setPicked] = useState<string[]>([]);
   const [listedAll, setListedAll] = useState(false); // "none of the other foods were in it"
+  const [size, setSize] = useState<PortionSize>('normal');
   const [moreChips, setMoreChips] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   // the person's own allergies and sensitivities first, then the common ones
@@ -174,6 +175,7 @@ export function MealSheet({ onDone, onScan }: { onDone: () => void; onScan: () =
         barcode: 'quick', productName: name, timestamp: t, portionGrams: 0,
         exposures: Object.fromEntries(picked.map(g => [g, 1])), quick: true,
         absent: listedAll ? chipGroups.filter(g => !picked.includes(g)) : undefined,
+        size,
       });
     } else {
       id = await db.eats.add({
@@ -183,7 +185,7 @@ export function MealSheet({ onDone, onScan }: { onDone: () => void; onScan: () =
     }
     await noteUserWrite();
     celebrate(btn.current, `Logged ${name} at ${fmtTime(t)}`, undoAdd('eats', id));
-    setMealNote(''); setPicked([]); setListedAll(false);
+    setMealNote(''); setPicked([]); setListedAll(false); setSize('normal');
     setTimeout(onDone, 750);
   };
   const toggle = (g: string) => { haptic(); setPicked(x => x.includes(g) ? x.filter(y => y !== g) : [...x, g]); };
@@ -246,6 +248,17 @@ export function MealSheet({ onDone, onScan }: { onDone: () => void; onScan: () =
           ))}
           {!moreChips && <button className="text" onClick={() => setMoreChips(true)}>More foods</button>}
         </div>
+        {picked.length > 0 && <>
+          <div className="field-label">How much did you have?</div>
+          <div className="portion-pick">
+            {(['small', 'normal', 'large'] as const).map((z, i) => (
+              <button key={z} className={size === z ? 'sel' : ''} onClick={() => { haptic(); setSize(z); }}>
+                <span className="pp-plate" style={{ transform: `scale(${0.55 + 0.3 * Math.sqrt([0.5, 1, 2][i])})` }} />
+                {z === 'small' ? 'Less than usual' : z === 'normal' ? 'My usual' : 'More than usual'}
+              </button>
+            ))}
+          </div>
+        </>}
         {picked.length > 0 && (
           <label className="check-row" style={{ marginBottom: 12 }}>
             <input type="checkbox" checked={listedAll} onChange={e => setListedAll(e.target.checked)} />
@@ -258,8 +271,8 @@ export function MealSheet({ onDone, onScan }: { onDone: () => void; onScan: () =
             ? <>With nothing tapped, its ingredients are unknown: it doesn't count for or against any food, but it
                 keeps a symptom after it from being blamed only on the food you scanned.</>
             : listedAll
-              ? <>It counts for the foods you tapped and against the other foods shown above. It doesn't count
-                  toward amounts, which need a scanned label.</>
+              ? <>It counts for the foods you tapped and against the other foods shown above. How much you had
+                  helps show whether more of a food brings symptoms on more often.</>
               : <>It counts for the foods you tapped. The other foods on the list are left unknown, since a
                   {place === 'out' ? ' restaurant' : ''} meal can hide ingredients like butter or garlic.</>}
         </div>

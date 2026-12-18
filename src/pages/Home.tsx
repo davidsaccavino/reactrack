@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
-import type { ModelState } from '../types';
-import { CLASS_LABEL } from '../types';
+import type { ModelState, OtherCause } from '../types';
+import { CLASS_LABEL, OTHER_CAUSES } from '../types';
 import { useCheckins, useEats, useReactions } from '../hooks';
 import type { KnownAllergy } from '../lib/allergies';
 import { checkinStreak, localDay, weekGrid } from '../lib/vizData';
@@ -14,6 +14,7 @@ import { DayClock, FoodBubbles, WeekStrip } from '../components/viz';
 import Topic from '../components/Topic';
 import ResultsSection, { AllergiesSection, CLASS_ICON, DoctorReportCard } from './InsightsPage';
 import LogsList from './LogsList';
+import { ChancesCard, GuidedTestsCard, TimingCard } from './AccuracyCards';
 import { AboutCard, BackupCard, LookCard, ReminderCard } from './AppCards';
 import { isNative } from '../lib/platform';
 import { DEFAULT_REMINDER, parseReminder } from '../lib/reminderSchedule';
@@ -31,7 +32,7 @@ export const PAGES = ['Your days', 'Home', 'Results', 'Your data'] as const;
 export const HOME_PAGE = 1;
 export const PAGE_OF: Record<string, number> = {
   today: 0, weeks: 0, logs: 0,
-  results: 2, allergies: 2, foods: 2, report: 2,
+  results: 2, chances: 2, tests: 2, timing: 2, allergies: 2, foods: 2, report: 2,
   backup: 3, reminder: 3, look: 3, about: 3,
 };
 
@@ -88,6 +89,9 @@ const summaries = (d: Data, model?: ModelState, allergies?: KnownAllergy[]) => (
   today: d.mealsToday + d.symptomsToday === 0 ? 'Nothing logged yet today'
     : `${count(d.mealsToday, 'meal')} and ${count(d.symptomsToday, 'symptom')} so far`,
   results: resultsSummary(model),
+  chances: chancesSummary(model),
+  tests: 'Short tests that would settle what is unclear',
+  timing: model?.timing?.length ? `Learned for ${model.timing.map(t => CLASS_LABEL[t.symptomClass]).join(', ')}` : 'Learned once symptoms follow a linked food',
   allergies: !allergies || allergies.length === 0 ? 'None listed'
     : [d.diagnosed && `${d.diagnosed} diagnosed`, d.suspected && `${d.suspected} suspected`].filter(Boolean).join(' and '),
   weeks: d.streak > 0 ? `${d.streak}-day check-in streak` : `${count(d.checked28, 'day')} checked in`,
@@ -227,6 +231,17 @@ export function ResultsPage({ model, allergies, onEditAllergies }: {
         {model ? <ResultsSection model={model} allergies={allergies} />
           : <div className="card muted small">Working it out…</div>}
       </Topic>
+      {model?.ready && <>
+        <Topic id="chances" icon="insights" title="How likely each food is" defaultOpen summary={s.chances}>
+          <ChancesCard model={model} />
+        </Topic>
+        <Topic id="tests" icon="sparkle" title="Tests that would settle it" summary={s.tests}>
+          <GuidedTestsCard model={model} allergies={allergies} />
+        </Topic>
+        <Topic id="timing" icon="clock" title="When your symptoms start" summary={s.timing}>
+          <TimingCard model={model} />
+        </Topic>
+      </>}
       <Topic id="allergies" icon="shield" tone={d.diagnosed > 0 ? 'red' : undefined} title="Your allergies" defaultOpen summary={s.allergies}>
         <AllergiesSection model={model} allergies={allergies} onEdit={onEditAllergies} />
       </Topic>
@@ -276,6 +291,11 @@ function resultsSummary(model?: ModelState): string {
   return model.suspects.length === 0 ? 'No links found yet' : `${count(model.suspects.length, 'food link')} found`;
 }
 
+function chancesSummary(model?: ModelState): string {
+  const top = (model?.likelihoods ?? []).flatMap(l => l.foods.slice(0, 1)).sort((a, b) => b.p - a.p)[0];
+  return top ? `Highest: ${top.label}, ${Math.round(top.p * 100)}%` : 'Shows once a symptom has been logged a few times';
+}
+
 function shortDate(t: number, now: number): string {
   const d = Math.floor((new Date(now).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / DAY);
   if (d <= 0) return 'today';
@@ -300,6 +320,13 @@ function Welcome({ onScan, onLogMeal, onLogSymptom }: { onScan: () => void; onLo
   );
 }
 
+// Other things that bring on symptoms. A day marked ill is left out; on the
+// others, meals are compared with meals on days like it.
+const CAUSE_LABEL: Record<OtherCause, string> = {
+  poor_sleep: 'Slept badly', alcohol: 'Had alcohol', pain_reliever: 'Took a pain reliever',
+  hard_exercise: 'Hard workout', illness: 'Felt ill (cold, bug)',
+};
+
 /** End-of-day check-in. A day only counts as a day without symptoms once
  * you've said you logged everything that day; days you didn't check in
  * are left out of the analysis instead of being read as symptom-free. */
@@ -308,6 +335,7 @@ function CheckIn({ now, checkins, reactions, onLogSymptom }: {
 }) {
   const btn = useRef<HTMLButtonElement>(null);
   const [doneDay, setDoneDay] = useState<string | null>(null);
+  const [causes, setCauses] = useState<OtherCause[]>([]);
   const today = localDay(now);
   const yesterday = localDay(now - DAY);
   const have = new Set(checkins);
@@ -320,7 +348,8 @@ function CheckIn({ now, checkins, reactions, onLogSymptom }: {
   const nOnDay = reactions.filter(t => localDay(t) === day).length;
   const done = doneDay === day;
   const confirm = async () => {
-    const undo = await checkInDay(day);
+    const undo = await checkInDay(day, causes);
+    setCauses([]);
     setDoneDay(day);
     const streak = checkinStreak([...checkins, day], now);
     celebrate(btn.current, streak >= 2 ? `Checked in. ${streak} days in a row!` : 'Checked in. Nice work.', undo);
@@ -336,6 +365,17 @@ function CheckIn({ now, checkins, reactions, onLogSymptom }: {
         {nOnDay === 0 ? `You haven't logged any for ${label}.` : `You've logged ${nOnDay} for ${label}.`}{' '}
         Only days you confirm count, so a day you skip isn't mistaken for a day without symptoms.
       </div>
+      {!done && <>
+        <div className="field-label">Anything else {label === 'today' ? 'today' : 'that day'}?</div>
+        <div className="chips cause-chips">
+          {OTHER_CAUSES.map(c => (
+            <button key={c} className={`chip${causes.includes(c) ? ' sel' : ''}`} aria-pressed={causes.includes(c)}
+              onClick={() => setCauses(x => x.includes(c) ? x.filter(y => y !== c) : [...x, c])}>
+              {causes.includes(c) && <Icon name="check" size={14} />}{CAUSE_LABEL[c]}
+            </button>
+          ))}
+        </div>
+      </>}
       <div className="row">
         <button ref={btn} className={`primary${done ? ' done' : ''}`} onClick={confirm} disabled={done}>
           {done ? <><span className="check-pop"><Icon name="check" /></span>Checked in</>

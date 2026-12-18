@@ -347,8 +347,8 @@ function trainCore(
   const timeBin = Uint8Array.from(eats.map(e => Math.floor(new Date(e.timestamp).getHours() / 3)));
   // Other causes the person marked for the day (poor sleep, alcohol, pain
   // relievers, hard exercise): meals on such days are compared with each other.
-  const causeIdx = (OTHER_CAUSES.filter(c => c !== 'illness'));
-  const causesOf = eats.map(e => (causesOn.get(dayKey(e.timestamp)) ?? []).filter(c => c !== 'illness').map(c => causeIdx.indexOf(c)));
+  const causeIdx: string[] = OTHER_CAUSES.filter(c => c !== 'illness');
+  const causesOf = eats.map(e => (causesOn.get(dayKey(e.timestamp)) ?? []).filter(c => causeIdx.includes(c)).map(c => causeIdx.indexOf(c)));
   const anyCauses = causesOf.some(c => c.length);
   const baseBin = anyCauses ? Uint8Array.from(timeBin, (b, i) => b + (causesOf[i].length ? 8 : 0)) : timeBin;
   const nBase = anyCauses ? 16 : 8;
