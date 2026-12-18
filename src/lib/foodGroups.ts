@@ -13,7 +13,7 @@ import { groupsForIngredient } from './triggers';
 
 const GLUTEN_FOODS = new RegExp(String.raw`\b(?:bread|breads|bagels?|buns?|rolls?|croissants?|muffins?|biscuits?|crackers?|pretzels?|pasta|spaghetti|macaroni|noodles?|lasagna|ravioli|tortellini|gnocchi|couscous|bulgur|pizza|cakes?|cupcakes?|cookies?|brownies?|doughnuts?|donuts?|pies?|pastry|pastries|danish|waffles?|pancakes?|crepes?|croutons?|stuffing|bread ?crumbs?|graham|pita|naan|dumplings?|wontons?|pot ?stickers?|egg rolls?|sandwich(?:es)?|cheeseburgers?|hamburgers?|hot ?dogs?|burritos?|wraps?|crust|french toast|cereal bars?|beer|ale|lager|soy sauce)\b`, 'i');
 // Made without wheat, or with "flour" meaning corn or rice.
-const NOT_GLUTEN = /gluten.?free|\b(?:rice|corn|potato|sweet potato|shirataki|glass|cellophane|bean thread|konjac) (?:noodles?|crackers?|cakes?|pasta|tortillas?)\b|\b(?:noodles?|crackers?|cakes?|pasta|tortillas?), (?:rice|corn|potato)\b|\bcorn tortillas?\b|\brice cakes?\b|\bsushi\b|\bnon.?alcoholic\b|\bginger ale\b|\broot beer\b|\bpie filling\b|\bpie, crust removed\b/i;
+const NOT_GLUTEN = /gluten.?free|\b(?:chicken|turkey|breast|beef|ham|pork|veal|lamb|bologna),? rolls?\b|\b(?:rice|corn|potato|sweet potato|shirataki|glass|cellophane|bean thread|konjac) (?:noodles?|crackers?|cakes?|pasta|tortillas?)\b|\b(?:noodles?|crackers?|cakes?|pasta|tortillas?), (?:rice|corn|potato)\b|\bcorn tortillas?\b|\brice cakes?\b|\bsushi\b|\bnon.?alcoholic\b|\bginger ale\b|\broot beer\b|\bpie filling\b|\bpie, crust removed\b/i;
 
 const MILK_FOODS = /\b(?:cheeses?|cheesecake|yogh?urts?|ice cream|ice milk|frozen yogh?urt|pudding|custard|kefir|milkshakes?|eggnog|latte|cappuccino|mocha|alfredo|queso|ricotta|mozzarella|parmesan|cheddar|brie|feta|gouda|provolone)\b/i;
 // "Pudding, rice" contains milk; plant-based cheeses and milks don't.
@@ -52,8 +52,12 @@ export function usdaNameGroups(name: string): string[] {
   return sorted(out);
 }
 
-/** One ingredient of a USDA survey dish: its grams in the recipe and its groups. */
-export interface DishPart { grams: number; groups: string[] }
+/**
+ * One ingredient of a USDA survey dish: its grams in the recipe and its
+ * groups, either as a list (all of it) or as each group's share of it (an
+ * ingredient that is itself a dish, like scrambled egg made with oil).
+ */
+export interface DishPart { grams: number; groups: string[] | Record<string, number> }
 
 /**
  * Share of a dish's mass in each group (0-1), from its ingredients' grams.
@@ -66,7 +70,8 @@ export function groupFractions(parts: DishPart[]): Record<string, number> {
   if (!(total > 0)) return out;
   for (const p of parts) {
     if (!(p.grams > 0)) continue;
-    for (const g of new Set(p.groups)) out[g] = (out[g] ?? 0) + p.grams / total;
+    const shares = Array.isArray(p.groups) ? Object.fromEntries(p.groups.map(g => [g, 1])) : p.groups;
+    for (const [g, share] of Object.entries(shares)) if (share > 0) out[g] = (out[g] ?? 0) + p.grams * Math.min(1, share) / total;
   }
   for (const g of Object.keys(out)) out[g] = Math.min(1, Math.round(out[g] * 1000) / 1000) || 0.001;
   return out;

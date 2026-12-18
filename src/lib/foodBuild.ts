@@ -189,7 +189,8 @@ export function buildFoodFile(datasets: FdcDataset[], built: string): { file: Fo
         const sub = byFoodCode.get(code) ?? byNdb.get(code);
         const name = i.ingredientDescription ?? i.foodDescription ?? i.inputFood?.description ?? '';
         const g = gramsOfInput(i);
-        const groups = sub && sub.fdcId !== f.fdcId ? Object.keys(groupsOf(sub)) : usdaNameGroups(name);
+        // an ingredient that is itself a dish brings its own shares, not 100% of each group
+        const groups = sub && sub.fdcId !== f.fdcId ? groupsOf(sub) : usdaNameGroups(name);
         return { name, grams: g ?? 0, known: g !== null, groups };
       });
       visiting.delete(f.fdcId);
@@ -198,7 +199,7 @@ export function buildFoodFile(datasets: FdcDataset[], built: string): { file: Fo
         res = groupFractions(parts);
       } else {
         // some weights missing: every group present, shares unknown (counted as the whole dish)
-        res = wholeFood([...new Set([...parts.flatMap(p => p.groups), ...usdaNameGroups(f.description)])]);
+        res = wholeFood([...new Set([...parts.flatMap(p => (Array.isArray(p.groups) ? p.groups : Object.keys(p.groups))), ...usdaNameGroups(f.description)])]);
       }
     }
     memo.set(f.fdcId, res);

@@ -157,15 +157,20 @@ export function searchFoods(ix: FoodIndex, query: string, boost: Map<string, num
   });
   const hits: SearchHit[] = [];
   const phrase = raw.join(' ');
+  const q0 = qs[0][qs[0].length - 1];
+  const startsAny = (w: string | undefined) => !!w && qs.some(alts => alts.some(q => w.startsWith(q)));
   for (const i of cands) {
     const f = ix.foods[i];
     const name = f.name.toLowerCase();
     const h = ix.head[i];
     let score = 0;
-    const q0 = qs[0][qs[0].length - 1];
+    // the food is a kind of what was typed: "Bread, white" for "white bread"
     if (h[0]?.startsWith(q0)) score += 40;
+    else if (startsAny(h[0])) score += 30;
     if (h[0] === q0) score += 20;
-    if (qs.every(alts => h.some(w => alts.some(q => w.startsWith(q))))) score += 25;
+    // the part before the first comma is just what was typed: "Rice, white" before "Rice milk"
+    if (h.length === qs.length && h.every(startsAny)) score += 15;
+    if (startsAny(h[0]) && qs.every(alts => h.some(w => alts.some(q => w.startsWith(q))))) score += 25;
     if (name.startsWith(phrase)) score += 30;
     if (/\braw\b/.test(name)) score += 4;           // the plain food, before its cooked versions
     if (f.source === 'foundation') score += 3;
@@ -183,8 +188,8 @@ export function personalBoost(eats: readonly EatEvent[], now = Date.now()): Map<
   for (const e of eats) {
     if (e.food?.source !== 'usda') continue;
     const days = Math.max(0, (now - e.timestamp) / 86_400_000);
-    const add = 25 * Math.exp(-days / 30);
-    out.set(e.food.id, Math.min(120, (out.get(e.food.id) ?? 0) + add + 10));
+    const add = 40 * Math.exp(-days / 30);
+    out.set(e.food.id, Math.min(150, (out.get(e.food.id) ?? 0) + add + 20));
   }
   return out;
 }

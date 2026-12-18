@@ -18,13 +18,15 @@ import { FOODS_FILE } from '../src/lib/foods';
 const args = process.argv.slice(2);
 const outIdx = args.indexOf('--out');
 const out = outIdx >= 0 ? resolve(args[outIdx + 1]) : resolve('public', FOODS_FILE);
-const inputs = args.filter((_, i) => i !== outIdx && i !== outIdx + 1);
+const inputs = outIdx >= 0 ? args.filter((_, i) => i !== outIdx && i !== outIdx + 1) : args;
 if (!inputs.length) {
   console.error('Usage: npx tsx scripts/build-foods.ts [--out file] foundation.json sr_legacy.json survey.json');
   process.exit(1);
 }
 
-const datasets = inputs.map(p => datasetFromJson(JSON.parse(readFileSync(p, 'utf8')), basename(p)));
+// USDA's release name is in the file name, or for some files only in the folder's
+const release = (p: string) => (/\d{4}-\d{2}/.test(basename(p)) ? basename(p) : `${basename(dirname(resolve(p)))}/${basename(p)}`);
+const datasets = inputs.map(p => datasetFromJson(JSON.parse(readFileSync(p, 'utf8')), release(p)));
 const { file, check, groupCounts } = buildFoodFile(datasets, new Date().toISOString().slice(0, 10));
 mkdirSync(dirname(out), { recursive: true });
 const text = JSON.stringify(file);

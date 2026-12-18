@@ -48,10 +48,12 @@ const has = (name: string, g: string) => usdaNameGroups(name).includes(g);
   check('root beer has neither', !has('Root beer', 'alcohol') && !has('Root beer', 'gluten'));
   check('ginger ale has no alcohol', !has('Ginger ale', 'alcohol'));
   check('mayonnaise maps to egg', has('Mayonnaise, regular', 'egg'));
+  check('a meat "roll" is not bread', !has('Chicken breast, roll, oven-roasted', 'gluten') && has('Rolls, dinner, plain', 'gluten'));
   check('plain apple maps to nothing', usdaNameGroups('Apples, raw, with skin').every(g => g !== 'gluten' && g !== 'milk' && g !== 'egg'));
 
   const f = groupFractions([{ grams: 60, groups: ['gluten'] }, { grams: 20, groups: ['milk'] }, { grams: 120, groups: [] }]);
   check('dish shares by grams', f.gluten === 0.3 && f.milk === 0.1, JSON.stringify(f));
+  check('a dish inside a dish brings its own shares', groupFractions([{ grams: 50, groups: { egg: 0.9, soy: 0.1 } }, { grams: 50, groups: ['gluten'] }]).soy === 0.05);
   check('a pinch still counts', groupFractions([{ grams: 0.1, groups: ['milk'] }, { grams: 999, groups: [] }]).milk === 0.001);
 }
 
@@ -84,6 +86,12 @@ const survey: FdcFood[] = [
     foodNutrients: [nut('208', 61, 'KCAL')],
     foodPortions: [{ portionDescription: '1 cup', gramWeight: 244 }, { portionDescription: '1-1/2 cups', gramWeight: 366 }],
     inputFoods: [{ ingredientCode: 1077, ingredientDescription: 'Milk, whole, 3.25% milkfat', ingredientWeight: 100 }] },
+  { fdcId: 13, foodCode: 32105000, description: 'Egg omelet or scrambled egg, fat added',
+    inputFoods: [{ ingredientCode: 1123, ingredientDescription: 'Egg, whole, raw, fresh', ingredientWeight: 90 },
+      { ingredientCode: 4044, ingredientDescription: 'Oil, soybean, salad or cooking', ingredientWeight: 10 }] },
+  { fdcId: 14, foodCode: 32202000, description: 'Egg sandwich on white bread',
+    inputFoods: [{ ingredientCode: 32105000, ingredientDescription: 'Egg omelet or scrambled egg, fat added', ingredientWeight: 50 },
+      { ingredientCode: 51101010, ingredientDescription: 'Bread, white', ingredientWeight: 50 }] },
   { fdcId: 12, foodCode: 58106210, description: 'Pizza, cheese, NFS',
     foodNutrients: [nut('208', 266, 'KCAL')],
     inputFoods: [{ ingredientCode: 99, ingredientDescription: 'Wheat flour, white' }, { ingredientCode: 1001, ingredientDescription: 'Cheese' }] },
@@ -113,7 +121,9 @@ const survey: FdcFood[] = [
   check('survey milk maps to milk', foods.find(f => f.id === '11')!.groups.milk === 1);
   const pizza = foods.find(f => f.id === '12')!;
   check('unweighted dish: groups kept as whole food', pizza.groups.gluten === 1 && pizza.groups.milk === 1, JSON.stringify(pizza.groups));
-  check('dish weight check counted', dc.dishes === 3 && dc.allWeighted === 2 && dc.noneWeighted === 1 && dc.examples.length >= 1, JSON.stringify({ ...dc, examples: dc.examples.length }));
+  const eggSandwich = foods.find(f => f.id === '14')!;
+  check('egg sandwich: oil counted at its share of the egg, not the whole egg', eggSandwich.groups.egg === 0.45 && eggSandwich.groups.gluten === 0.5 && eggSandwich.groups.soy === 0.05, JSON.stringify(eggSandwich.groups));
+  check('dish weight check counted', dc.dishes === 5 && dc.allWeighted === 4 && dc.noneWeighted === 1 && dc.examples.length >= 1, JSON.stringify({ ...dc, examples: dc.examples.length }));
   check('nutrients per 100 g decoded', foods.find(f => f.id === '1')!.per100.kcal === 61 && Math.abs(foods.find(f => f.id === '1')!.per100.sugars! - 5.05) < 0.06);
 }
 
@@ -130,6 +140,10 @@ const food = (id: string, name: string, extra: Partial<GenericFood> = {}): Gener
     food('6', 'Eggs, scrambled'),
     food('7', 'Catsup'),
     food('8', 'Potatoes, french fried, frozen, oven-heated'),
+    food('9', 'Bread, white, commercially prepared (includes soft bread crumbs)'),
+    food('10', 'Egg sandwich on white bread'),
+    food('11', 'Rice milk'),
+    food('12', 'Rice, white, long-grain, regular, enriched, cooked'),
   ];
   const ix = buildIndex(foods);
   const top = (q: string) => searchFoods(ix, q)[0]?.food.id;
@@ -137,6 +151,8 @@ const food = (id: string, name: string, extra: Partial<GenericFood> = {}): Gener
   check('"bananas" (plural) works', top('bananas') === '1');
   check('prefix while typing: "chick bre"', top('chick bre') === '4');
   check('"eggs" finds eggs', ['5', '6'].includes(top('eggs') ?? ''));
+  check('"white bread" finds bread before sandwiches', top('white bread') === '9', searchFoods(ix, 'white bread').map(h => h.food.name).join(' | '));
+  check('"rice" finds rice before rice milk', top('rice') === '12', searchFoods(ix, 'rice').map(h => h.food.name).join(' | '));
   check('every word must match', searchFoods(ix, 'banana chicken').length === 0);
   check('synonym: ketchup -> catsup', top('ketchup') === '7');
   check('synonym: fries -> french fried', top('fries') === '8');
