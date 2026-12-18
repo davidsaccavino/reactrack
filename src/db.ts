@@ -6,6 +6,7 @@ import { requestPersistence } from './lib/storage';
 import { ALLERGIES_KEY, ALLERGY_SETUP_KEY, parseAllergies, type KnownAllergy } from './lib/allergies';
 import { NUTRITION_KEY, isMealNutrients, parseNutritionSettings, type NutritionSettings } from './lib/nutrition';
 import { isRecipe } from './lib/foods';
+import { isWeightEntry, type WeightEntry } from './lib/energy';
 
 export interface MetaRow { key: string; value: unknown }
 
@@ -16,6 +17,7 @@ export const db = new Dexie('reactrack') as Dexie & {
   checkins: EntityTable<CheckIn, 'day'>;
   meta: EntityTable<MetaRow, 'key'>;
   recipes: EntityTable<Recipe, 'id'>;
+  weights: EntityTable<WeightEntry, 'day'>;
 };
 
 db.version(1).stores({
@@ -33,6 +35,10 @@ db.version(2).stores({
 // v3: saved meals and recipes, built from foods in the bundled USDA list.
 db.version(3).stores({
   recipes: '++id, name',
+});
+// v4: weigh-ins, one per day.
+db.version(4).stores({
+  weights: 'day',
 });
 
 export async function getMeta<T>(key: string): Promise<T | undefined> {
@@ -106,6 +112,7 @@ export interface ExportBundle {
   knownAllergies?: KnownAllergy[];
   nutrition?: NutritionSettings;   // nutrition switch, units and goal (files from before nutrition have none)
   recipes?: Recipe[];              // saved meals and recipes (files from before food search have none)
+  weights?: WeightEntry[];         // weigh-ins (files from before the weight log have none)
 }
 
 export async function getKnownAllergies(): Promise<KnownAllergy[]> {
@@ -120,14 +127,15 @@ export async function saveKnownAllergies(list: KnownAllergy[]) {
 }
 
 export async function exportAll(): Promise<ExportBundle> {
-  const [products, eats, reactions, checkins, knownAllergies, nutrition, recipes] = await Promise.all([
+  const [products, eats, reactions, checkins, knownAllergies, nutrition, recipes, weights] = await Promise.all([
     db.products.toArray(), db.eats.toArray(), db.reactions.toArray(), db.checkins.toArray(), getKnownAllergies(),
-    db.meta.get(NUTRITION_KEY), db.recipes.toArray(),
+    db.meta.get(NUTRITION_KEY), db.recipes.toArray(), db.weights.toArray(),
   ]);
   return {
     version: 2, exportedAt: Date.now(), mappingVersion: MAPPING_VERSION, products, eats, reactions, checkins, knownAllergies,
     ...(nutrition ? { nutrition: parseNutritionSettings(nutrition.value) } : {}),
     ...(recipes.length ? { recipes } : {}),
+    ...(weights.length ? { weights } : {}),
   };
 }
 
@@ -161,6 +169,8 @@ export function parseBundle(raw: unknown): ExportBundle {
     throw new Error('Export file has a malformed check-in entry');
   if (raw.recipes !== undefined && !(Array.isArray(raw.recipes) && raw.recipes.every(isRecipe)))
     throw new Error('Export file has a malformed saved meal');
+  if (raw.weights !== undefined && !(Array.isArray(raw.weights) && raw.weights.every(isWeightEntry)))
+    throw new Error('Export file has a malformed weigh-in');
   return {
     version: 2,
     exportedAt: isNum(raw.exportedAt) ? raw.exportedAt as number : Date.now(),
@@ -172,14 +182,16 @@ export function parseBundle(raw: unknown): ExportBundle {
     ...(Array.isArray(raw.knownAllergies) ? { knownAllergies: parseAllergies(raw.knownAllergies) } : {}),
     ...(isObj(raw.nutrition) ? { nutrition: parseNutritionSettings(raw.nutrition) } : {}),
     ...(Array.isArray(raw.recipes) && raw.recipes.length ? { recipes: raw.recipes as Recipe[] } : {}),
+    ...(Array.isArray(raw.weights) && raw.weights.length ? { weights: raw.weights as WeightEntry[] } : {}),
   };
 }
 
 export async function importAll(raw: unknown, mode: 'merge' | 'replace') {
   const bundle = parseBundle(raw);
-  await db.transaction('rw', [db.products, db.eats, db.reactions, db.checkins, db.meta, db.recipes], async () => {
+  await db.transaction('rw', [db.products, db.eats, db.reactions, db.checkins, db.meta, db.recipes, db.weights], async () => {
     if (mode === 'replace') {
-      await Promise.all([db.products.clear(), db.eats.clear(), db.reactions.clear(), db.checkins.clear(), db.recipes.clear()]);
+      await Promise.all([db.products.clear(), db.eats.clear(), db.reactions.clear(), db.checkins.clear(), db.recipes.clear(),
+        db.weights.clear()]);
     }
     await db.products.bulkPut(bundle.products);
     // strip ids on merge so autoincrement assigns fresh ones (avoids collisions)
@@ -191,6 +203,11 @@ export async function importAll(raw: unknown, mode: 'merge' | 'replace') {
     if (bundle.recipes) {
       // A merge adds them with fresh ids; meals logged from them keep their own copy of the amounts.
       await db.recipes.bulkPut(mode === 'merge' ? bundle.recipes.map(({ id: _id, ...r }) => r as Recipe) : bundle.recipes);
+    }
+    if (bundle.weights) {
+      // One weigh-in per day: on a merge, a day already weighed here keeps this device's entry.
+      const have = mode === 'merge' ? new Set((await db.weights.toCollection().primaryKeys()) as string[]) : new Set<string>();
+      await db.weights.bulkPut(bundle.weights.filter(w => !have.has(w.day)));
     }
     if (bundle.knownAllergies) {
       const mine = mode === 'merge' ? parseAllergies((await db.meta.get(ALLERGIES_KEY))?.value) : [];

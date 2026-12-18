@@ -6,7 +6,7 @@
 // complete copy in the other slot is still there. Loading picks the valid
 // slot with the higher generation number.
 
-export const STORE_TABLES = ['products', 'eats', 'reactions', 'checkins', 'meta', 'recipes'] as const;
+export const STORE_TABLES = ['products', 'eats', 'reactions', 'checkins', 'meta', 'recipes', 'weights'] as const;
 export type StoreTable = typeof STORE_TABLES[number];
 
 export interface SlotFile {
