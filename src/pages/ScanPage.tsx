@@ -10,6 +10,7 @@ import type { Product, ModelState, RiskAssessment } from '../types';
 import { checkProductAllergies, type KnownAllergy } from '../lib/allergies';
 import { scanSummary, type ScanSummary } from '../lib/scanSummary';
 import Icon, { TONE_ICON, ToneBadge } from '../components/Icon';
+import { PredictionBars } from './AccuracyCards';
 import { celebrate, haptic } from '../lib/feel';
 import { undoAdd } from '../lib/checkin';
 
@@ -202,6 +203,12 @@ function ProductResult({ product, model, allergies, justLogged, onLogged, onResc
         }} />
       )}
       {risk && <RiskCard risk={risk} />}
+      {risk?.predictions && (
+        <div className="card appear">
+          <h3>Chance of symptoms after this much</h3>
+          <PredictionBars predictions={risk.predictions} />
+        </div>
+      )}
 
       <div className="card">
         <h3>Did you eat it?</h3>

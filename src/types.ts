@@ -58,6 +58,16 @@ export interface EatEvent {
   // it, the meal only counts as containing what was picked, never as free of
   // anything else.
   absent?: string[];
+  // Quick log only: how much, as the person judged it (amounts are unknown).
+  size?: PortionSize;
+}
+
+export type PortionSize = 'small' | 'normal' | 'large';
+
+/** Symptom rate after smaller, middle and larger amounts of a suspect. */
+export interface DoseSteps {
+  steps: { meals: number; followed: number }[];  // smaller, middle, larger
+  rising: boolean;            // symptoms clearly more common with more of it
 }
 
 /** End-of-day check-in: "any symptoms today?". A checked-in day is a day on
@@ -66,7 +76,13 @@ export interface CheckIn {
   day: string;               // local calendar day, YYYY-MM-DD (primary key)
   status: 'none' | 'some';   // 'some' = had symptoms (logged separately)
   at: number;                // when the check-in was recorded
+  // Other things that day that can bring on symptoms. A day marked 'illness'
+  // is left out; the others are compared like for like.
+  causes?: OtherCause[];
 }
+
+export type OtherCause = 'poor_sleep' | 'alcohol' | 'pain_reliever' | 'hard_exercise' | 'illness';
+export const OTHER_CAUSES: OtherCause[] = ['poor_sleep', 'alcohol', 'pain_reliever', 'hard_exercise', 'illness'];
 
 export type SymptomKey =
   | 'bloating' | 'gas' | 'stomach_pain' | 'nausea' | 'reflux'
@@ -150,6 +166,7 @@ export interface Suspect {
   refDoseGrams: Record<string, number>; // low end of the doses that were followed by a reaction
   minGrams: Record<string, number>;     // set when the suspect is "this group in larger amounts" (>= grams)
   probability?: number;      // chance it is involved, from the all-foods model (0-1)
+  dose?: DoseSteps;          // set when there are enough meals at each amount to compare
 }
 
 export interface ModelState {
@@ -179,12 +196,24 @@ export interface FoodChance {
   group: string;
   label: string;
   p: number;                 // chance the food is involved (0-1)
+  riskWithout: number;       // chance of a symptom of this kind after one of its meals, leaving the food out
+  riskWith: number;          // ...and with it, if it is involved
+  mealsPerDay: number;       // how often the person eats it
 }
 
 export interface ClassLikelihoods {
   symptomClass: SymptomClass;
   meals: number;             // meals the model was fitted on
   foods: FoodChance[];       // foods with a chance of at least 2%, highest first
+  // The fitted model, for predicting a meal: features (a group in any amount,
+  // or in at least minGrams) and posterior samples [base log-odds, effect per feature...].
+  posterior?: {
+    features: { group: string; minGrams: number }[];
+    samples: number[][];
+    // share of meals without any food it links that were followed by a symptom
+    // of this kind in its usual window (symptoms from other meals and other causes included)
+    usual?: number;
+  };
 }
 
 /** How long after eating this person's symptoms of one kind start, learned
@@ -253,4 +282,14 @@ export interface RiskAssessment {
   // groups in this product that belong to a suspect, with the grams in this portion
   matches: { group: string; label: string; grams: number; refGrams?: number; suspect: Suspect; partOfTotal?: boolean }[];
   readiness: ModelState['readiness'];
+  // From the all-foods model: the chance of each kind of symptom after this
+  // portion, with a likely range, beside the chance after a meal without any
+  // of the foods it links (on an ordinary day). Only kinds this product moves.
+  predictions?: RiskPrediction[];
+}
+
+export interface RiskPrediction {
+  symptomClass: SymptomClass;
+  mid: number; lo: number; hi: number;   // chance after this portion (middle, likely range)
+  usual: number;                         // chance after a meal with none of the linked foods
 }

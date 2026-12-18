@@ -38,22 +38,26 @@
 //    when the user said the list is complete, and never feed a dose.
 
 import type {
-  ClassLikelihoods,
+  ClassLikelihoods, FoodChance,
   EatEvent, ReactionEvent, CheckIn, ModelState, Suspect, GroupSummary,
-  RiskAssessment, Product, SymptomClass, GroupCheck, ClassCounts, TestSuggestion, SymptomKey, Timing,
+  RiskAssessment, RiskPrediction, Product, SymptomClass, GroupCheck, ClassCounts, TestSuggestion, SymptomKey, Timing,
 } from '../types';
-import { symptomDef, CLASS_OF, SYMPTOM_CLASSES } from '../types';
+import { symptomDef, CLASS_OF, SYMPTOM_CLASSES, OTHER_CAUSES } from '../types';
 import { GROUP_LABEL } from './triggers';
 import { exposuresForPortion } from './off';
 import { fmtGrams } from './format';
-import { rateDifference, rateRatio } from './stats';
+import { rateDifference, rateRatio, trendZ } from './stats';
 import { fitBayes } from './bayes';
+import { mealFeatures, riskSamples, chanceAfter, spread } from './predict';
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
 
 export const ENGINE = {
   alpha: 0.05,
+  riskShown: 0.05,       // show a scan-time chance only when its likely range reaches this far above the usual
+  minDoseMeals: 4,        // meals needed at each of the three amounts to compare them
+  doseTrendZ: 1.645,      // one-sided 95% for "more of it, more often"
   minDays: 20,            // circular day shifts give (days - 1) nulls; 20 days is the least that can reach p <= 0.05
   minAnalysedMeals: 20,
   minReactions: 3,        // per symptom class
@@ -264,13 +268,17 @@ function trainCore(
   // together share one outcome, and counting them one by one would spread
   // each symptom over everything on the plate.
   const eats = toSittings(foods);
-  const reactions = [...reactionsIn].sort((a, b) => a.timestamp - b.timestamp);
+  // Days the person marked as ill (a stomach bug, a cold) are left out:
+  // their symptoms and meals say nothing about food.
+  const causesOn = new Map(checkins.filter(c => c.causes?.length).map(c => [c.day, c.causes!] as const));
+  const illDay = (d: string) => !!causesOn.get(d)?.includes('illness');
+  const reactions = [...reactionsIn].filter(r => !illDay(dayKey(r.timestamp))).sort((a, b) => a.timestamp - b.timestamp);
   const times = Float64Array.from(eats.map(e => e.timestamp));
 
   // --- observed days ---
   const checkinDays = new Set(checkins.map(c => c.day));
   const firstCheckin = checkins.length ? [...checkinDays].sort()[0] : undefined;
-  const observedDay = (d: string) => firstCheckin === undefined || d < firstCheckin || checkinDays.has(d);
+  const observedDay = (d: string) => !illDay(d) && (firstCheckin === undefined || d < firstCheckin || checkinDays.has(d));
   const isObserved = (t: number) =>
     observedDay(dayKey(t)) && observedDay(dayKey(t + ENGINE.coverageHours * HOUR));
   const analysed = Uint8Array.from(eats.map(e => (!e.unscanned && isObserved(e.timestamp) ? 1 : 0)));
@@ -337,15 +345,22 @@ function trainCore(
   // with the trigger is judged by the trigger meals with and without it, and
   // those meals aren't thrown away.
   const timeBin = Uint8Array.from(eats.map(e => Math.floor(new Date(e.timestamp).getHours() / 3)));
+  // Other causes the person marked for the day (poor sleep, alcohol, pain
+  // relievers, hard exercise): meals on such days are compared with each other.
+  const causeIdx: string[] = OTHER_CAUSES.filter(c => c !== 'illness');
+  const causesOf = eats.map(e => (causesOn.get(dayKey(e.timestamp)) ?? []).filter(c => causeIdx.includes(c)).map(c => causeIdx.indexOf(c)));
+  const anyCauses = causesOf.some(c => c.length);
+  const baseBin = anyCauses ? Uint8Array.from(timeBin, (b, i) => b + (causesOf[i].length ? 8 : 0)) : timeBin;
+  const nBase = anyCauses ? 16 : 8;
   const adjust: Adjustment[] = [];
   const stratify = (c: number, skip: Set<string>) => {
     const lv = adjust.filter(a => a.c === c && !a.groups.some(g => skip.has(g))).map(a => a.level);
-    if (!lv.length) return { stratum: timeBin, nStrata: 8 };
+    if (!lv.length) return { stratum: baseBin, nStrata: nBase };
     const stratum = new Uint8Array(eats.length);
-    let nStrata = 8;
+    let nStrata = nBase;
     const codes = new Map<string, number>();
     for (let i = 0; i < eats.length; i++) {
-      let key = String(timeBin[i]);
+      let key = String(baseBin[i]);
       for (const l of lv) key += l[i];
       let code = codes.get(key);
       if (code === undefined) codes.set(key, (code = codes.size));
@@ -651,6 +666,27 @@ function trainCore(
     }
   }
 
+  // Does more of it bring symptoms more often? Scanned meals are split into
+  // thirds by amount; quick logs go by the size the person picked.
+  suspects.forEach((sus, k) => {
+    const fl = followed[SYMPTOM_CLASSES.indexOf(sus.symptomClass)];
+    const amount = (i: number) => sus.groups.reduce((a, g) => a + amt(i, g), 0);
+    const meals = expMeals[k];
+    const scanned = meals.filter(i => !isQuick[i]).map(amount).sort((a, b) => a - b);
+    const cuts = [quantile(scanned, 1 / 3), quantile(scanned, 2 / 3)];
+    const steps = [0, 1, 2].map(() => ({ meals: 0, followed: 0 }));
+    for (const i of meals) {
+      const size = eats[i].size;
+      const lvl = isQuick[i] ? (size === 'small' ? 0 : size === 'large' ? 2 : size === 'normal' ? 1 : -1)
+        : cuts[0] === cuts[1] ? -1 : cuts.filter(c => amount(i) > c).length;
+      if (lvl < 0) continue;
+      steps[lvl].meals++; if (fl[i]) steps[lvl].followed++;
+    }
+    if (steps.every(st => st.meals >= ENGINE.minDoseMeals)) {
+      sus.dose = { steps, rising: trendZ(steps) >= ENGINE.doseTrendZ && steps[2].followed / steps[2].meals > steps[0].followed / steps[0].meals };
+    }
+  });
+
   base.suspects = suspects;
   finishChecks(nullCredits, excluded, suspects);
   base.tests = suggestTests(foods, suspects, reactions);
@@ -672,7 +708,9 @@ function trainCore(
     });
     if (!cols.length) return;
     const feats = rows.map(i => exposed[i].filter(f => col[f] >= 0).map(f => col[f]));
-    const covs = rows.map(i => (timeBin[i] ? [timeBin[i] - 1] : []));
+    // covariates: time of day (7 columns after the first block), then each other cause marked for the day
+    const NT = 7;
+    const covs = rows.map(i => [...(timeBin[i] ? [timeBin[i] - 1] : []), ...causesOf[i].map(k => NT + k)]);
     const foodNames = [...new Set(cols.map(f => features[f].group))];
     const groupOf = Int32Array.from(cols, f => foodNames.indexOf(features[f].group));
     SYMPTOM_CLASSES.forEach((cls, c) => {
@@ -691,31 +729,63 @@ function trainCore(
         if (rr.length) cands.push({ rows: Int32Array.from(rr), k: Float64Array.from(kk) });
       }
       if (!cands.length) return;
-      const fit = fitBayes({ y, feats, covs, nFeat: cols.length, nCov: 7,
+      const nCov = NT + causeIdx.length;
+      const fit = fitBayes({ y, feats, covs, nFeat: cols.length, nCov,
         priorInclusion: Math.min(0.5, BAYES_PRIOR_FOODS / foodNames.length), groupOf, cands }, 1 + c);
-      const q = 8; // intercept + 7 time-of-day columns
+      const q = 1 + nCov; // intercept + covariates
       // Chance a set of groups is involved: in the model, with its features
       // together raising the odds of symptoms after its meals on average (a
       // food can be in with a smaller amount lowering and a larger raising them).
-      const chance = (names: string[]) => {
+      const sig = (x: number) => 1 / (1 + Math.exp(-x));
+      // time of day only: chances are for an ordinary day, with none of the other causes
+      const timeEff = (smp: Float32Array, r: number) => (covs[r].length && covs[r][0] < NT ? smp[1 + covs[r][0]] : 0);
+      const judge = (names: string[]) => {
         const mine = new Set(cols.map((f, j) => (names.includes(features[f].group) ? j : -1)).filter(j => j >= 0));
-        if (!mine.size) return 0;
-        const its = feats.map(fs => fs.filter(j => mine.has(j))).filter(fs => fs.length);
-        let hit = 0;
+        const its: { r: number; fs: number[] }[] = [];
+        feats.forEach((fs, r) => { const m = fs.filter(j => mine.has(j)); if (m.length) its.push({ r, fs: m }); });
+        let hit = 0, s0 = 0, s1 = 0, n1 = 0;
         fit.samples.forEach((smp, k) => {
+          // chance of a symptom after one of its meals with the food left out
+          let base0 = 0;
+          for (const { r } of its) base0 += sig(smp[0] + timeEff(smp, r));
+          base0 /= Math.max(1, its.length);
+          s0 += base0;
           let anyIn = false;
           for (const j of mine) if (fit.inSample[k][j]) { anyIn = true; break; }
           if (!anyIn) return;
-          let sum = 0;
-          for (const fs of its) for (const j of fs) sum += smp[q + j];
-          if (sum > 0) hit++;
+          let sum = 0, withIt = 0;
+          for (const { r, fs } of its) {
+            let e = 0; for (const j of fs) e += smp[q + j];
+            sum += e; withIt += sig(smp[0] + timeEff(smp, r) + e);
+          }
+          if (sum > 0) { hit++; s1 += withIt / Math.max(1, its.length); n1++; }
         });
-        return hit / fit.samples.length;
+        const S = fit.samples.length;
+        return {
+          p: hit / S,
+          // the chance of a symptom of this kind after one of its meals, without it and (if it's involved) with it
+          riskWithout: s0 / S, riskWith: n1 ? s1 / n1 : s0 / S,
+          mealsPerDay: its.length / Math.max(1, nDays),
+        };
       };
-      const foods = foodNames.map(g => ({ group: g, label: groupLabel(g), p: chance([g]) }))
+      const foods: FoodChance[] = foodNames.map(g => ({ group: g, label: groupLabel(g), ...judge([g]) }))
         .filter(x => x.p >= 0.02).sort((a, b) => b.p - a.p);
-      out.push({ symptomClass: cls, meals: rows.length, foods });
-      for (const s of base.suspects) if (s.symptomClass === cls) s.probability = chance(s.groups);
+      // A compact copy of the model for predictions (scan risk, guided tests):
+      // the features that were ever in, the time-of-day effect averaged into
+      // the base, one row of coefficients per kept sample.
+      const keepCols = cols.map((_, j) => j).filter(j => fit.pip[j] >= 0.02);
+      const samples = fit.samples.map(smp => {
+        let t = 0; for (let r = 0; r < rows.length; r++) t += timeEff(smp, r);
+        return [smp[0] + t / Math.max(1, rows.length), ...keepCols.map(j => smp[q + j])].map(v => Math.round(v * 1000) / 1000);
+      });
+      // the usual rate: meals with none of the foods it gives a real chance
+      const linked = new Set(foods.filter(f => f.p >= 0.2).map(f => f.group));
+      const plainRows = rows.filter(i => !exposed[i].some(f => linked.has(features[f].group)));
+      const usual = plainRows.length ? plainRows.reduce((a, i) => a + followed[c][i], 0) / plainRows.length : undefined;
+      out.push({ symptomClass: cls, meals: rows.length, foods,
+        posterior: { features: keepCols.map(j => ({ group: features[cols[j]].group, minGrams: features[cols[j]].minGrams })), samples,
+          ...(usual != null ? { usual: Math.round(usual * 1000) / 1000 } : {}) } });
+      for (const s of base.suspects) if (s.symptomClass === cls) s.probability = judge(s.groups).p;
     });
     base.likelihoods = out;
   };
@@ -922,6 +992,24 @@ function suggestTests(eats: EatEvent[], suspects: Suspect[], reactions: Reaction
 type Match = RiskAssessment['matches'][number];
 
 export function scoreProduct(model: ModelState, product: Product, portionGrams: number): RiskAssessment {
+  const out = scoreProductCore(model, product, portionGrams);
+  if (out.status !== 'ok' || !model.likelihoods?.length) return out;
+  const exposures = exposuresForPortion(product, portionGrams);
+  const predictions: RiskPrediction[] = [];
+  for (const l of model.likelihoods) {
+    if (!l.posterior?.samples.length) continue;
+    const on = mealFeatures(l.posterior, exposures);
+    if (!on.length) continue;
+    const s = spread(chanceAfter(l.posterior, on));
+    const usual = l.posterior.usual ?? spread(riskSamples(l.posterior, [])).mid;
+    if (s.hi < usual + ENGINE.riskShown) continue; // makes no real difference
+    predictions.push({ symptomClass: l.symptomClass, ...s, usual });
+  }
+  predictions.sort((a, b) => b.mid - a.mid);
+  return predictions.length ? { ...out, predictions } : out;
+}
+
+function scoreProductCore(model: ModelState, product: Product, portionGrams: number): RiskAssessment {
   const readiness = model.readiness;
   if (!model.ready) return { status: 'insufficient-data', matches: [], readiness };
 

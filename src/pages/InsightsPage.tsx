@@ -7,6 +7,7 @@ import { fmtGrams, useCheckins, useEats, useReactions } from '../hooks';
 import { isNative } from '../lib/platform';
 import { buildDoctorReport } from '../lib/doctorReport';
 import { rankLinks, rateRatio, strengthOf, STRENGTH_LEVEL, STRENGTH_MEANS, STRENGTH_MEANS_CHANCE, STRENGTH_WORD } from '../lib/stats';
+import { DoseBars } from './AccuracyCards';
 import { allergyName, checkProductAllergies, groupName, type KnownAllergy } from '../lib/allergies';
 import { GROUP_LABEL } from '../lib/triggers';
 import Icon, { ToneBadge, type IconName, type Tone } from '../components/Icon';
@@ -154,6 +155,7 @@ function LinkCard({ s, nShuffles, delay }: { s: Suspect; nShuffles: number; dela
         <span><i style={{ background: 'var(--symptom)' }} />Symptoms followed</span>
         <span><i style={{ border: '1.5px solid var(--outline)' }} />No symptoms</span>
       </div>
+      {s.dose && <DoseBars dose={s.dose} />}
       {s.groups.length > 1 && (
         <div className="notice" style={{ marginTop: 10 }}>
           You've almost always eaten these together, so your logs can't tell which one it is.

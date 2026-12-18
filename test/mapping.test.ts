@@ -230,6 +230,29 @@ const CORPUS: [string, string][] = [
   ['aspartame', 'artificial_sweeteners'],
   ['sucralose', 'artificial_sweeteners'],
   ['acesulfame potassium', 'artificial_sweeteners'],
+  // --- the same additive under other names and numbers ---
+  ['E 955', 'artificial_sweeteners'],
+  ['E-955', 'artificial_sweeteners'],
+  ['INS 955', 'artificial_sweeteners'],
+  ['sweetener (951)', 'artificial_sweeteners'],
+  ['sweeteners (950, 955)', 'artificial_sweeteners'],
+  ['sweetener: 954', 'artificial_sweeteners'],
+  ['acesulfame K', 'artificial_sweeteners'],
+  ['ace-K', 'artificial_sweeteners'],
+  ['sodium cyclamate', 'artificial_sweeteners'],
+  ['E952', 'artificial_sweeteners'],
+  ['E961', 'artificial_sweeteners'],
+  ['E962', 'artificial_sweeteners'],
+  ['Splenda', 'artificial_sweeteners'],
+  ['steviol glycosides (E960)', ''],
+  ['E 965', 'polyols'],
+  ['flavour enhancer (621)', 'msg'],
+  ['colour (102)', 'azo_dyes'],
+  ['preservative 211', 'benzoates'],
+  ['E 322 (soy)', 'emulsifiers+soy'],
+  ['E160a(ii)', ''],
+  ['vitamin E', ''],
+  ['water (E-free)', ''],
   ['stevia leaf extract', ''],
   ['bht (to preserve freshness)', 'bha_bht'],
   ['tbhq', 'bha_bht'],
@@ -372,6 +395,13 @@ check('"may contain" ignored', names('oats, sugar. May contain peanuts and tree 
   // a compound whose own group isn't in any of its leaves passes it down
   const p = productFromManualEntry('1', 'x', 'sugar, mayonnaise (soybean oil, water, vinegar), salt');
   check('manual: parent group inherited', p.ingredients.some(i => i.groups.includes('egg')));
+}
+
+{
+  // a bare additive number is a trace amount, not a main ingredient
+  const p = productFromManualEntry('1', 'x', 'carbonated water, E 330, E 211, E 955');
+  const sw = p.ingredients.find(i => i.groups.includes('artificial_sweeteners'));
+  check('additive number gets trace mass', !!sw && sw.massFrac < 0.005, sw?.massFrac.toFixed(4));
 }
 
 if (failures) { console.log(`\n${failures} mapping check(s) failed`); process.exit(1); }

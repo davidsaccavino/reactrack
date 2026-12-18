@@ -5,10 +5,11 @@ import { trainModel, scoreProduct, dayKey, ENGINE } from '../src/lib/inference';
 import { estimateMassFractions } from '../src/lib/massEstimate';
 import type { EatEvent, ReactionEvent, CheckIn, Product } from '../src/types';
 import { mulberry } from './sim/simulate';
-import { wilson, rateRatio, rateDifference, strengthOf, rankLinks } from '../src/lib/stats';
+import { wilson, rateRatio, rateDifference, strengthOf, rankLinks, trendZ } from '../src/lib/stats';
 import { checkProductAllergies, fromFreeText, parseAllergies, type KnownAllergy } from '../src/lib/allergies';
 import { parseIngredientText, traceGroups } from '../src/lib/off';
 import { scanSummary } from '../src/lib/scanSummary';
+import { eatGain, skipGain, mealGain, testProgress, type GuidedTest } from '../src/lib/guided';
 
 // Day boundaries are local time; pin the zone so results match on every machine.
 process.env.TZ = 'UTC';
@@ -270,6 +271,40 @@ check('dayKey is local YYYY-MM-DD', dayKey(Date.parse('2026-06-03T23:30:00')) ==
   }
   check('egg found in small-dose companion setup', eggFound >= 19, `${eggFound}/20`);
   check('lemon in the egg mayonnaise never flagged', citrus === 0, `${citrus}/20`);
+}
+
+
+// ── More of it, more often ──
+{
+  const up = trendZ([{ meals: 30, followed: 3 }, { meals: 30, followed: 9 }, { meals: 30, followed: 18 }]);
+  const flat = trendZ([{ meals: 30, followed: 9 }, { meals: 30, followed: 9 }, { meals: 30, followed: 9 }]);
+  const down = trendZ([{ meals: 30, followed: 18 }, { meals: 30, followed: 9 }, { meals: 30, followed: 3 }]);
+  check('trend test rises with dose, flat and falling do not', up > 3 && Math.abs(flat) < 1e-9 && down < -3, `${up.toFixed(2)} ${flat} ${down.toFixed(2)}`);
+}
+
+// ── Guided tests ──
+{
+  // Information is zero when the outcome can't differ, and grows with meals.
+  check('eat test gains nothing when chances match', Math.abs(eatGain(0.5, 0.3, 0.3, 5)) < 1e-9);
+  const g3 = eatGain(0.5, 0.8, 0.1, 3), g8 = eatGain(0.5, 0.8, 0.1, 8);
+  check('more test meals settle more', g8 > g3 && g8 <= 1 + 1e-9, `${g3.toFixed(2)} -> ${g8.toFixed(2)}`);
+  check('skip test gains when counts differ', skipGain(0.5, 6, 1) > 0.5);
+  // Two unsure foods: a meal containing only food A says nothing about B.
+  const risk: number[] = [], patA: string[] = [], patAB: string[] = [];
+  for (const a of [0, 1]) for (const b of [0, 1]) for (let i = 0; i < 50; i++) {
+    risk.push(a ? 0.7 : 0.05); patA.push(`${a}`); patAB.push(`${a}${b}`);
+  }
+  const gA = mealGain(risk, patA, 5), gAB = mealGain(risk, patAB, 5);
+  check('meal gain counts only foods that change the outcome', Math.abs(gA - gAB) < 1e-9 && gA > 0.5, `${gA.toFixed(2)}`);
+
+  const test: GuidedTest = { id: 'eat:gi:x', kind: 'eat', symptomClass: 'gi', group: 'x', label: 'x', chance: 0.5,
+    tests: ['x'], testLabels: ['x'], meals: 3, foodName: 'Gum', gain: 0.5, ifInvolved: 0.8, ifNot: 0.1 };
+  const e = (h: number, name: string): EatEvent => ({ barcode: name, productName: name, timestamp: t0 + h * HOUR, portionGrams: 10, exposures: { x: 1 } });
+  const prog = testProgress(test, t0, [e(1, 'Gum'), e(1.5, 'Gum'), e(5, 'Gum'), e(5.5, 'Toast'), e(10, 'Gum'), e(20, 'Gum')], t0 + DAY);
+  check('test meals count only alone and spaced out', prog.done === 3 && prog.slips === 1 && prog.finished, JSON.stringify(prog));
+  const skip: GuidedTest = { ...test, id: 'skip:gi:x', kind: 'skip', meals: undefined, days: 14 };
+  const sp = testProgress(skip, t0, [e(30, 'Toast')], t0 + 5 * DAY + HOUR);
+  check('skip test counts days and slips', sp.done === 5 && sp.slips === 1 && !sp.finished, JSON.stringify(sp));
 }
 
 console.log(failures === 0 ? '\nALL TESTS PASSED' : `\n${failures} FAILURES`);

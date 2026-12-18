@@ -20,7 +20,7 @@ const g = (key: string, label: string, patterns: (RegExp | string)[], allergenTa
 
 // Bump when the mapping changes: stored products and meals are re-mapped on
 // the next app start (see db.ts).
-export const MAPPING_VERSION = 3;
+export const MAPPING_VERSION = 4;
 
 const PLANT_MILK_SOURCES = 'coconut|almond|oat|soy|soya|rice|cashew|hemp|pea|macadamia|hazelnut|flax|walnut|pistachio|quinoa|nut|plant';
 const NUT_SEED_BUTTERS = 'peanut|cocoa|cacao|shea|nut|almond|cashew|seed|sunflower|apple|soy|soya|sesame|coconut|mango|illipe|kokum|sal|pumpkin|hazelnut|pistachio|macadamia|pecan|walnut';
@@ -73,7 +73,7 @@ export const TRIGGER_GROUPS: TriggerGroup[] = [
   g('sorbates', 'Sorbates', ['sorbate', 'sorbic acid', 'e20[0-3]\\b'], undefined),
   g('propionates', 'Propionates', ['propionate', 'propionic acid', 'e28[0-3]\\b'], undefined),
   g('azo_dyes', 'Artificial colors', ['tartrazine', 'e10[24]\\b', 'e110\\b', 'e12[249]\\b', 'e133\\b', '(?:fd&c\\s+)?(?:red|yellow|blue|green)\\s+(?:no\\.?\\s*)?\\d+\\b', 'allura', 'sunset yellow', 'carmoisine', 'ponceau', 'brilliant blue', 'artificial colou?r'], undefined),
-  g('artificial_sweeteners', 'Artificial sweeteners', ['aspartame', 'sucralose', 'acesulfame', 'saccharin', 'neotame', 'advantame', 'e95[01]\\b', 'e954\\b', 'e955\\b'], undefined),
+  g('artificial_sweeteners', 'Artificial sweeteners', ['aspartame', 'sucralose', 'acesulfame', 'ace.?k\\b', 'saccharin', 'cyclamate', 'neotame', 'advantame', 'nutrasweet', 'splenda', 'sweet.?n.?low', 'e95[0-2]\\b', 'e95[45]\\b', 'e96[129]\\b'], undefined),
   g('bha_bht', 'BHA / BHT / TBHQ', ['\\bbha\\b', '\\bbht\\b', 'tbhq', 'butylated hydroxy', 'e32[01]\\b', 'e319\\b'], undefined),
   g('phosphates', 'Added phosphates', [/phosphates?\b/i, 'phosphoric acid', 'e33[89]\\b', 'e34[01]\\b', 'e45[012]\\b'], undefined),
 
@@ -99,9 +99,24 @@ export const GROUP_LABEL: Record<string, string> = Object.fromEntries(
   TRIGGER_GROUPS.map(t => [t.key, t.label])
 );
 
+// Additive classes that EU, UK, Australian and Codex labels put before a bare
+// number, as in "sweetener (951)" or "colour 102".
+const ADDITIVE_CLASSES = 'sweeteners?|colou?rs?|preservatives?|emulsifiers?|stabili[sz]ers?|thickeners?|flavou?r enhancers?|antioxidants?|acidity regulators?|raising agents?|gelling agents?|humectants?|firming agents?|glazing agents?|food acids?|mineral salts?';
+
+/**
+ * Write additive numbers one way, so "E 955", "E-955", "INS 955", "E955(i)"
+ * and "sweetener (955)" all read as e955.
+ */
+export function normalizeAdditiveNumbers(text: string): string {
+  return text
+    .replace(/\b(?:e|ins)[\s.\-]*(\d{3,4})[a-z]?(?:\s*\((?:i{1,3}|iv|v|vi{0,3})\))?/gi, ' e$1 ')
+    .replace(new RegExp(`\\b(${ADDITIVE_CLASSES})\\s*[:(]?\\s*((?:\\d{3,4}[a-z]?\\s*[,/&]?\\s*)+)\\)?`, 'gi'),
+      (_m, cls: string, nums: string) => `${cls} ${nums.match(/\d{3,4}/g)!.map(n => `e${n}`).join(' ')} `);
+}
+
 /** Map one ingredient (taxonomy id + display text) to trigger group keys. */
 export function groupsForIngredient(id: string, text: string): string[] {
-  const hay = `${id.replace(/^[a-z]{2}:/, '').replace(/-/g, ' ')} ${text}`.toLowerCase();
+  const hay = normalizeAdditiveNumbers(`${id.replace(/^[a-z]{2}:/, '').replace(/-/g, ' ')} ${text}`.toLowerCase());
   const out: string[] = [];
   for (const tg of TRIGGER_GROUPS) {
     if (tg.patterns.some(p => p.test(hay))) out.push(tg.key);

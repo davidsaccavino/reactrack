@@ -668,3 +668,30 @@ html, body { overflow: hidden; height: 100%; }
   display: inline-flex; align-items: center; gap: 6px; min-height: 40px; border: none; background: none; cursor: pointer;
   font-family: inherit; font-size: 0.84rem; font-weight: 650; color: var(--muted);
 }
+
+/* ---------- accuracy: chances, timing, amounts, tests, scan chances ---------- */
+.chance-list { display: grid; gap: 8px; }
+.chance-row { display: grid; grid-template-columns: minmax(0, 9.5em) 1fr 3em; align-items: center; gap: 10px; font-size: 0.9rem; }
+.chance-row .cr-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chance-row b { text-align: right; font-variant-numeric: tabular-nums; }
+.chance-bar { display: block; height: 10px; border-radius: 99px; background: var(--faint); overflow: hidden; margin: 4px 0 8px; }
+.chance-row .chance-bar { margin: 0; }
+.chance-bar i { display: block; height: 100%; border-radius: inherit; background: var(--outline); transition: width 0.8s var(--ease-out); }
+.chance-bar i.mid { background: color-mix(in srgb, var(--symptom) 55%, transparent); }
+.chance-bar i.hi { background: var(--symptom); }
+.timing-row { margin-bottom: 10px; }
+.timing-line, .pred-line { position: relative; height: 14px; margin: 4px 0 2px; }
+.timing-line::before, .pred-line::before { content: ''; position: absolute; left: 0; right: 0; top: 6px; height: 2px; background: var(--outline); border-radius: 2px; }
+.tl-band, .pl-band { position: absolute; top: 3px; height: 8px; border-radius: 99px; background: var(--symptom-soft); }
+.tl-dot, .pl-dot { position: absolute; top: 1px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--symptom); box-shadow: 0 0 0 2px var(--glass-solid); }
+.pl-usual { position: absolute; top: -1px; width: 2px; height: 16px; margin-left: -1px; background: var(--text); opacity: 0.55; }
+.pred-row { margin-bottom: 12px; }
+.dose { margin-top: 12px; }
+.dose-bars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; height: 92px; align-items: end; margin-bottom: 6px; }
+.dose-bars span { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; font-size: 0.75rem; }
+.dose-bars i { display: block; width: 60%; border-radius: 8px 8px 3px 3px; background: var(--outline); transition: height 0.8s var(--ease-out); }
+.dose-bars i.up { background: var(--symptom); }
+.dose-bars b { margin-top: 4px; font-variant-numeric: tabular-nums; }
+.dose-bars em { font-style: normal; color: var(--muted); }
+.outcome { margin-top: 6px; }
+.cause-chips { margin: 4px 0 12px; }
