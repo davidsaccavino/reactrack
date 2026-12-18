@@ -4,6 +4,7 @@ import { MAPPING_VERSION } from './lib/triggers';
 import { regroupProduct, exposuresForPortion } from './lib/off';
 import { requestPersistence } from './lib/storage';
 import { ALLERGIES_KEY, ALLERGY_SETUP_KEY, parseAllergies, type KnownAllergy } from './lib/allergies';
+import { NUTRITION_KEY, isMealNutrients, parseNutritionSettings, type NutritionSettings } from './lib/nutrition';
 
 export interface MetaRow { key: string; value: unknown }
 
@@ -97,6 +98,7 @@ export interface ExportBundle {
   reactions: ReactionEvent[];
   checkins: CheckIn[];
   knownAllergies?: KnownAllergy[];
+  nutrition?: NutritionSettings;   // nutrition switch, units and goal (files from before nutrition have none)
 }
 
 export async function getKnownAllergies(): Promise<KnownAllergy[]> {
@@ -111,10 +113,14 @@ export async function saveKnownAllergies(list: KnownAllergy[]) {
 }
 
 export async function exportAll(): Promise<ExportBundle> {
-  const [products, eats, reactions, checkins, knownAllergies] = await Promise.all([
+  const [products, eats, reactions, checkins, knownAllergies, nutrition] = await Promise.all([
     db.products.toArray(), db.eats.toArray(), db.reactions.toArray(), db.checkins.toArray(), getKnownAllergies(),
+    db.meta.get(NUTRITION_KEY),
   ]);
-  return { version: 2, exportedAt: Date.now(), mappingVersion: MAPPING_VERSION, products, eats, reactions, checkins, knownAllergies };
+  return {
+    version: 2, exportedAt: Date.now(), mappingVersion: MAPPING_VERSION, products, eats, reactions, checkins, knownAllergies,
+    ...(nutrition ? { nutrition: parseNutritionSettings(nutrition.value) } : {}),
+  };
 }
 
 export async function markExported() {
@@ -135,7 +141,8 @@ export function parseBundle(raw: unknown): ExportBundle {
   const eats = raw.eats as unknown[];
   const reactions = raw.reactions as unknown[];
   const products = raw.products as unknown[];
-  if (!eats.every(e => isObj(e) && isNum(e.timestamp) && isNum(e.portionGrams) && isObj(e.exposures)))
+  if (!eats.every(e => isObj(e) && isNum(e.timestamp) && isNum(e.portionGrams) && isObj(e.exposures)
+    && (e.nutrition === undefined || isMealNutrients(e.nutrition))))
     throw new Error('Export file has a malformed meal entry');
   if (!reactions.every(r => isObj(r) && isNum(r.timestamp) && typeof r.symptom === 'string' && isNum(r.severity)))
     throw new Error('Export file has a malformed symptom entry');
@@ -153,6 +160,7 @@ export function parseBundle(raw: unknown): ExportBundle {
     reactions: reactions as ReactionEvent[],
     checkins: checkins as CheckIn[],
     ...(Array.isArray(raw.knownAllergies) ? { knownAllergies: parseAllergies(raw.knownAllergies) } : {}),
+    ...(isObj(raw.nutrition) ? { nutrition: parseNutritionSettings(raw.nutrition) } : {}),
   };
 }
 
@@ -174,6 +182,11 @@ export async function importAll(raw: unknown, mode: 'merge' | 'replace') {
       const merged = [...mine, ...bundle.knownAllergies.filter(a => !mine.some(m => m.id === a.id))];
       await db.meta.put({ key: ALLERGIES_KEY, value: merged });
       await db.meta.put({ key: ALLERGY_SETUP_KEY, value: Date.now() });
+    }
+    // Nutrition settings: a replace takes the file's; a merge keeps a choice
+    // already made on this device.
+    if (bundle.nutrition && (mode === 'replace' || !(await db.meta.get(NUTRITION_KEY)))) {
+      await db.meta.put({ key: NUTRITION_KEY, value: bundle.nutrition });
     }
     // An older file's groups come from an older mapping: re-derive them.
     if (bundle.mappingVersion < MAPPING_VERSION) await db.meta.put({ key: 'mappingVersion', value: bundle.mappingVersion });

@@ -8,6 +8,7 @@ import { celebrate, haptic } from '../lib/feel';
 import { undoAdd } from '../lib/checkin';
 import Icon from '../components/Icon';
 import { CLASS_ICON } from './InsightsPage';
+import { QuickAdd } from './NutritionCards';
 
 const clampNow = (t: number) => (Number.isFinite(t) ? Math.min(t, Date.now()) : Date.now());
 const MIN = 60_000;
@@ -121,7 +122,7 @@ function LookbackBar({ window: [w0, w1] }: { window: [number, number] }) {
 }
 
 /** Log a meal you didn't scan: one tap to repeat a recent one, or a quick log. */
-export function MealSheet({ onDone, onScan }: { onDone: () => void; onScan: () => void }) {
+export function MealSheet({ onDone, onScan, nutrition }: { onDone: () => void; onScan: () => void; nutrition?: boolean }) {
   const eats = useEats();
   const allergies = useKnownAllergies();
   const [when, setWhen] = useState<When>(NOW);
@@ -150,7 +151,7 @@ export function MealSheet({ onDone, onScan }: { onDone: () => void; onScan: () =
     const id = await db.eats.add({
       barcode: e.barcode, productName: e.productName, timestamp: t,
       portionGrams: e.portionGrams, unscanned: e.unscanned || undefined,
-      quick: e.quick || undefined, absent: e.absent,
+      quick: e.quick || undefined, absent: e.absent, nutrition: e.nutrition,
       exposures: product && !e.unscanned && !e.quick ? exposuresForPortion(product, e.portionGrams) : e.exposures,
     });
     await noteUserWrite();
@@ -225,6 +226,8 @@ export function MealSheet({ onDone, onScan }: { onDone: () => void; onScan: () =
       <button className="secondary" style={{ marginBottom: 16 }} onClick={onScan}>
         <Icon name="scan" size={20} />Scan a package instead
       </button>
+
+      {nutrition && <QuickAdd time={() => whenToTime(when)} onDone={onDone} />}
 
       <div className="card">
         <div className="card-head">

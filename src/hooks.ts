@@ -2,7 +2,8 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState } from 'react';
 import { db } from './db';
 import { trainModel } from './lib/inference';
-import type { ModelState, EatEvent, ReactionEvent, CheckIn } from './types';
+import type { ModelState, EatEvent, ReactionEvent, CheckIn, Product } from './types';
+import { NUTRITION_KEY, dailyTotals, parseNutritionSettings, type DayTotals, type NutritionSettings } from './lib/nutrition';
 import { ALLERGIES_KEY, ALLERGY_SETUP_KEY, groupName, parseAllergies, suspectedGroups, type KnownAllergy } from './lib/allergies';
 
 export function useEats() {
@@ -14,6 +15,36 @@ export function useReactions() {
 
 export function useCheckins() {
   return useLiveQuery(() => db.checkins.toArray(), []) ?? undefined;
+}
+
+/** Every cached product, by barcode (undefined while loading). */
+export function useProducts(): Map<string, Product> | undefined {
+  return useLiveQuery(async () => new Map((await db.products.toArray()).map(p => [p.barcode, p])), []);
+}
+
+const locale = () => (typeof navigator !== 'undefined' ? navigator.language : undefined);
+
+/** Nutrition settings (undefined while loading). `enabled` is undefined until answered. */
+export function useNutrition(): NutritionSettings | undefined {
+  return useLiveQuery(async () => parseNutritionSettings((await db.meta.get(NUTRITION_KEY))?.value, locale()), []);
+}
+
+/** Save a change to the nutrition settings, keeping the rest. */
+export async function saveNutrition(patch: Partial<NutritionSettings>) {
+  const now = parseNutritionSettings((await db.meta.get(NUTRITION_KEY))?.value, locale());
+  const next: NutritionSettings = { ...now, ...patch };
+  if (patch.calorieGoal === undefined && 'calorieGoal' in patch) delete next.calorieGoal;
+  await db.meta.put({ key: NUTRITION_KEY, value: next });
+}
+
+/** Calorie and macro totals for each day with meals, newest first, from live data. */
+export function useNutritionDays(): { days: DayTotals[]; eats: EatEvent[]; products: Map<string, Product> } | null {
+  const eats = useEats();
+  const products = useProducts();
+  const checkins = useCheckins();
+  if (!eats || !products || !checkins) return null;
+  const allLogged = new Set(checkins.filter(c => c.allFood).map(c => c.day));
+  return { days: dailyTotals(eats, products, allLogged), eats, products };
 }
 
 /** The user's known allergies (undefined while loading). */
@@ -87,6 +118,7 @@ export function eatDetail(e: EatEvent): string {
     const names = Object.keys(e.exposures).map(g => groupName(g).toLowerCase());
     return `quick log${names.length ? `: ${names.join(', ')}` : ''}${e.absent?.length ? ', nothing else on the list' : ''}`;
   }
+  if (e.unscanned && e.nutrition) return `quick add, ${Math.round(e.nutrition.kcal)} kcal`;
   if (e.unscanned) return 'not scanned';
   return `${Math.round(e.portionGrams)} g`;
 }

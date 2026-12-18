@@ -19,6 +19,8 @@ export interface Nutriments {
   fiber100g?: number;
   protein100g?: number;
   salt100g?: number;
+  polyols100g?: number;   // sugar alcohols (about 2.4 kcal/g), when the label gives them
+  alcohol100g?: number;   // grams of alcohol (7 kcal/g)
 }
 
 export interface Product {
@@ -61,6 +63,20 @@ export interface EatEvent {
   absent?: string[];
   // Quick log only: how much, as the person judged it (amounts are unknown).
   size?: PortionSize;
+  // Quick add: calories and macros the person typed in, for a meal with no
+  // product behind it. Stored with unscanned: true, so the trigger engine
+  // treats it like any other unscanned meal; it only feeds nutrition totals.
+  nutrition?: MealNutrients;
+}
+
+/** One meal's calories (kcal) and macros (grams). Macros are optional. */
+export interface MealNutrients {
+  kcal: number;
+  protein?: number;
+  fat?: number;
+  carbs?: number;
+  fiber?: number;
+  sugars?: number;
 }
 
 export type PortionSize = 'small' | 'normal' | 'large';
@@ -84,6 +100,9 @@ export interface CheckIn {
   // Other things that day that can bring on symptoms. A day marked 'illness'
   // is left out; the others are compared like for like.
   causes?: OtherCause[];
+  // The person ticked "I logged everything I ate today". Not read by the
+  // trigger engine yet; nutrition totals and, later, expenditure use it.
+  allFood?: boolean;
 }
 
 export type OtherCause = 'poor_sleep' | 'alcohol' | 'pain_reliever' | 'hard_exercise' | 'illness';
