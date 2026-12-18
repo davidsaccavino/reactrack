@@ -2,6 +2,7 @@
 // Everything in it comes from the user's own logs and list; nothing is sent
 // anywhere unless the user shares the file.
 import type { CheckIn, EatEvent, GroupCheck, ModelState, ReactionEvent, SymptomClass } from '../types';
+import { patternName } from './mealPatterns';
 import { CLASS_LABEL, CLASS_OF, symptomDef } from '../types';
 import { allergyName, type KnownAllergy } from './allergies';
 import { dayKey } from './inference';
@@ -113,6 +114,15 @@ export function buildDoctorReport(input: ReportInput): Uint8Array<ArrayBuffer> {
         + `Permutation p = ${s.pValue.toFixed(3)}, adjusted across all ingredient groups.`
         + (s.groups.length > 1 ? ' These were almost always eaten together, so the logs cannot separate them.' : ''),
       { indent: 10, gap: 4 });
+    }
+  }
+  // meal patterns: about the meal as a whole, from the calories and macros logged
+  if (model.patterns?.length) {
+    heading('Meal patterns in the logs');
+    for (const s of rankLinks(model.patterns)) {
+      const sym = CLASS_LABEL[s.symptomClass];
+      para(`${patternName(s)}: followed by ${sym} in ${s.nExposedFollowed} of ${s.nExposed} such meals, against `
+        + `${s.nOtherFollowed} of ${s.nOther} other meals (permutation p = ${s.pValue.toFixed(3)}).`, { gap: 4 });
     }
   }
 

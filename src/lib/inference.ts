@@ -106,8 +106,34 @@ export const LOAD_LABEL: Record<string, string> = {
   [LOAD_KEYS.histamine]: 'Histamine, total over the day',
   [LOAD_KEYS.fodmap]: 'FODMAPs, total over the day',
 };
-/** Display name for a group key, totals included. */
-export const groupLabel = (g: string) => LOAD_LABEL[g] ?? GROUP_LABEL[g] ?? g;
+/**
+ * Meal patterns: a meal's calories and grams of fat, fiber and sugars, from
+ * label data and the food list. Unlike a food, every meal has some, so each
+ * enters only as "this much or more" (at the person's own upper
+ * quarter and top tenth). Sugar alcohols, alcohol and caffeine are trigger
+ * groups already and get their "larger amounts" tier the usual way.
+ */
+export const MEAL_KEYS = { fat: 'meal:fat', fiber: 'meal:fiber', sugars: 'meal:sugars', kcal: 'meal:kcal' } as const;
+export const MEAL_LABEL: Record<string, string> = {
+  [MEAL_KEYS.fat]: 'High-fat meals',
+  [MEAL_KEYS.fiber]: 'High-fiber meals',
+  [MEAL_KEYS.sugars]: 'Sugary meals',
+  [MEAL_KEYS.kcal]: 'Large meals',
+};
+export const isMealKey = (g: string) => g.startsWith('meal:');
+const MEAL_TIERS = [0.75, 0.9];
+/** The meal-pattern amounts of one meal, from its calories and macros. */
+export function mealPatternAmounts(n: { kcal: number; fat?: number; fiber?: number; sugars?: number }): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (Number.isFinite(n.kcal) && n.kcal > 0) out[MEAL_KEYS.kcal] = n.kcal;
+  for (const k of ['fat', 'fiber', 'sugars'] as const) {
+    const v = n[k];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) out[MEAL_KEYS[k]] = v;
+  }
+  return out;
+}
+/** Display name for a group key, totals and meal patterns included. */
+export const groupLabel = (g: string) => LOAD_LABEL[g] ?? MEAL_LABEL[g] ?? GROUP_LABEL[g] ?? g;
 
 const SEVERITY_WEIGHT: Record<1 | 2 | 3, number> = { 1: 0.6, 2: 1, 3: 1.4 };
 const CLASS_INDEX: Record<SymptomClass, number> = { gi: 0, skin: 1, neuro: 2, other: 3 };
@@ -279,9 +305,12 @@ function trainCore(
   checkGroups: string[], windows?: Partial<Record<SymptomKey, [number, number]>>,
 ): { state: ModelState; addLikelihoods: () => void } {
   const foods = [...eatsIn].sort((a, b) => a.timestamp - b.timestamp).map(upgradeFoodMeal).map(e => {
-    if (!e.food) return e;
+    // a meal's calories and macros (scanned labels, the food list), for meal patterns
+    const nutAmts = e.nutrition && !e.unscanned && !e.quick ? mealPatternAmounts(e.nutrition) : {};
+    const nut = Object.keys(nutAmts).length ? { nut: nutAmts } : {};
+    if (!e.food) return { ...e, ...nut };
     const rough = roughOf(e);
-    return { ...e, openAdditives: true, ...(rough.length ? { rough } : {}) };
+    return { ...e, ...nut, openAdditives: true, ...(rough.length ? { rough } : {}) };
   });
   // The unit of analysis is the sitting, not the single food: foods eaten
   // together share one outcome, and counting them one by one would spread
@@ -303,10 +332,12 @@ function trainCore(
   const analysed = Uint8Array.from(eats.map(e => (!e.unscanned && isObserved(e.timestamp) ? 1 : 0)));
   const isQuick = Uint8Array.from(eats.map(e => (e.quick && !e.unscanned ? 1 : 0)));
   // meal i may hold something it doesn't list (a quick log, or a food-list
-  // meal, whose additives aren't known)
-  const stratumOpen = (i: number) => !!isQuick[i] || !!eats[i].openAdditives;
+  // meal, whose additives aren't known), or lacks the calories and macros of
+  // a meal pattern
+  const stratumOpen = (i: number) => !!isQuick[i] || !!eats[i].openAdditives || !!nutMissing[i];
   // the amount of `group` in meal i isn't known (a quick log, or a rough guess)
-  const noAmt = (i: number, group: string) => !!isQuick[i] || !!eats[i].rough?.includes(group);
+  const noAmt = (i: number, group: string) => (isMealKey(group) ? eats[i].nut?.[group] === undefined
+    : !!isQuick[i] || !!eats[i].rough?.includes(group));
 
   // --- fully logged days ---
   const fullDays = new Set(checkins.filter(c => c.allFood && !illDay(c.day)).map(c => c.day));
@@ -339,8 +370,23 @@ function trainCore(
   // Totals over the hours before each meal (histamine, FODMAPs): kept beside
   // the meals' own amounts and looked up through amt().
   const loads = loadTotals(eats, isQuick);
-  const amt = (i: number, name: string) => loads.values[name]?.[i] ?? eats[i].exposures[name] ?? 0;
+  const amt = (i: number, name: string) => (isMealKey(name) ? eats[i].nut?.[name] ?? 0
+    : loads.values[name]?.[i] ?? eats[i].exposures[name] ?? 0);
+  const hasNut = (i: number, key: string) => eats[i].nut?.[key] !== undefined;
   const features: { group: string; minGrams: number }[] = [];
+  // meal patterns: "this much or more", at the person's own tiers
+  const mealKeys = Object.values(MEAL_KEYS).filter(k => eats.some(e => e.nut?.[k] !== undefined));
+  for (const k of mealKeys) {
+    const vals = eats.map((_, i) => i).filter(i => analysed[i] && hasNut(i, k)).map(i => amt(i, k)).sort((a, b) => a - b);
+    if (vals.length < 2 * ENGINE.minExposed) continue;
+    const cuts = new Set<number>();
+    for (const q of MEAL_TIERS) {
+      const cut = Math.round(vals[Math.floor(vals.length * q)]);
+      const above = vals.filter(v => v >= cut).length;
+      if (cut > 0 && above >= ENGINE.minExposed && vals.length - above >= ENGINE.minExposed) cuts.add(cut);
+    }
+    for (const cut of cuts) features.push({ group: k, minGrams: cut });
+  }
   for (const g of [...groupNames, ...Object.keys(loads.values)]) {
     const isLoad = g in loads.values;
     if (!isLoad) features.push({ group: g, minGrams: 0 });
@@ -354,6 +400,10 @@ function trainCore(
       }
     }
   }
+  // meals without the calories and macros a meal pattern needs are only partly known
+  const usedMeal = [...new Set(features.filter(f => isMealKey(f.group)).map(f => f.group))];
+  const nutMissing = Uint8Array.from(eats.map(e => (usedMeal.some(k => e.nut?.[k] === undefined) ? 1 : 0)));
+  for (let i = 0; i < eats.length; i++) partly[i] |= nutMissing[i];
   const exposed: number[][] = eats.map((_, i) => {
     const out: number[] = [];
     features.forEach((f, fi) => {
@@ -367,6 +417,8 @@ function trainCore(
     if (!partly[i]) return true;
     if (exposed[i].includes(f)) return true;
     const g = features[f].group;
+    // a meal pattern: known where the meal's calories and macros are, on a fully logged day
+    if (isMealKey(g)) return hasNut(i, g) && !partial[i];
     // quick log: free of the groups the person ruled out; the amount of a picked one is unknown
     if (isQuick[i]) return !partial[i] && !!eats[i].absent?.includes(g);
     if (partial[i]) return false;
@@ -749,9 +801,13 @@ function trainCore(
     if (th) sus.threshold = th;
   });
 
-  base.suspects = suspects;
+  // meal patterns are shown apart from foods, worded as patterns
+  const foodSuspects = suspects.filter(s => !s.groups.some(isMealKey));
+  const patterns = suspects.filter(s => s.groups.some(isMealKey));
+  base.suspects = foodSuspects;
+  if (mealKeys.length) base.patterns = patterns;
   finishChecks(nullCredits, excluded, suspects);
-  base.tests = suggestTests(foods, suspects, reactions);
+  base.tests = suggestTests(foods, foodSuspects, reactions);
   if (!windows) base.timing = learnTiming(eats, times, reactions, ra, suspects, amt, shifts, t0, span);
 
   // All foods at once (see bayes.ts): each food's chance of being involved.
@@ -847,7 +903,7 @@ function trainCore(
       out.push({ symptomClass: cls, meals: rows.length, foods,
         posterior: { features: keepCols.map(j => ({ group: features[cols[j]].group, minGrams: features[cols[j]].minGrams })), samples,
           ...(usual != null ? { usual: Math.round(usual * 1000) / 1000 } : {}) } });
-      for (const s of base.suspects) if (s.symptomClass === cls) s.probability = judge(s.groups).p;
+      for (const s of [...base.suspects, ...(base.patterns ?? [])]) if (s.symptomClass === cls) s.probability = judge(s.groups).p;
     });
     base.likelihoods = out;
   };
@@ -948,9 +1004,15 @@ function mergeSitting(a: EatEvent, e: EatEvent): EatEvent {
   const exposures: Record<string, number> = { ...a.exposures };
   for (const [g, v] of Object.entries(e.exposures)) exposures[g] = (exposures[g] ?? 0) + v;
   const rough = [...new Set([...(a.rough ?? []), ...(e.rough ?? [])])];
+  // a sitting's calories and macros are known only where every food's are
+  const nut: Record<string, number> = {};
+  for (const k of Object.keys(a.nut ?? {})) if (e.nut?.[k] !== undefined) nut[k] = a.nut![k] + e.nut[k];
+  const { nut: _drop, ...rest } = a;
+  void _drop;
   return {
-    ...a, productName: `${a.productName} + ${e.productName}`, portionGrams: a.portionGrams + e.portionGrams, exposures,
+    ...rest, productName: `${a.productName} + ${e.productName}`, portionGrams: a.portionGrams + e.portionGrams, exposures,
     ...(rough.length ? { rough } : {}), ...(a.openAdditives || e.openAdditives ? { openAdditives: true } : {}),
+    ...(Object.keys(nut).length ? { nut } : {}),
   };
 }
 

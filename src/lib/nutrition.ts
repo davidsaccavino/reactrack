@@ -192,3 +192,25 @@ export function shouldAskNutrition(settings: NutritionSettings, hasAnyLogs: bool
 
 export const fmtKcal = (n: number) => Math.round(n).toLocaleString();
 export const fmtMacro = (g: number) => (g >= 10 ? String(Math.round(g)) : String(round1(g)));
+
+/**
+ * The meals the trigger engine trains on. With nutrition tracking on, each
+ * scanned meal carries its calories and macros from the label, so the engine
+ * can look for meal patterns (large, high-fat meals). With it off, the engine
+ * sees no calories at all, so results stay as they were before nutrition
+ * tracking existed.
+ */
+export function engineMeals(eats: EatEvent[], products: Map<string, Product>, nutritionOn: boolean): EatEvent[] {
+  return eats.map(e => {
+    if (e.unscanned || e.quick) return e;
+    if (!nutritionOn) {
+      if (!e.nutrition) return e;
+      const { nutrition: _n, ...rest } = e;
+      void _n;
+      return rest;
+    }
+    if (e.nutrition) return e;
+    const n = mealNutrients(e, products.get(e.barcode));
+    return n ? { ...e, nutrition: n } : e;
+  });
+}
