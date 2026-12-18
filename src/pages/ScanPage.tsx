@@ -9,7 +9,8 @@ import { fmtGrams, toLocalInput, fromLocalInput } from '../hooks';
 import type { Product, ModelState, RiskAssessment } from '../types';
 import { checkProductAllergies, type KnownAllergy } from '../lib/allergies';
 import { scanSummary, type ScanSummary } from '../lib/scanSummary';
-import Icon, { PageHead } from '../components/Icon';
+import Icon from '../components/Icon';
+import { celebrate, haptic } from '../lib/feel';
 
 type Phase =
   | { kind: 'scanning' }
@@ -98,7 +99,7 @@ export default function ScanPage({ model, allergies }: { model?: ModelState; all
   if (phase.kind === 'scanning' || phase.kind === 'loading') {
     return (
       <div>
-        <PageHead title="Scan a product" sub="See what's in it, whether it has your allergies, and log it if you eat it." />
+        <p className="muted" style={{ margin: '-6px 2px 14px' }}>See what's in it, whether it has your allergies, and log it if you eat it.</p>
         {isNative ? (
           <div className="scan-hero">
             <div className="scan-hero-icon"><Icon name="scan" size={40} /></div>
@@ -164,6 +165,7 @@ function ProductResult({ product, model, allergies, justLogged, onLogged, onResc
   const risk: RiskAssessment | null = model ? scoreProduct(model, product, portion) : null;
   const allergyCheck = allergies.length ? checkProductAllergies(product, portion, allergies) : null;
   const summary = scanSummary(allergyCheck, risk);
+  const ateBtn = useRef<HTMLButtonElement>(null);
 
   const logEat = async () => {
     const t = fromLocalInput(when);
@@ -175,6 +177,7 @@ function ProductResult({ product, model, allergies, justLogged, onLogged, onResc
       exposures: exposuresForPortion(product, portion),
     });
     await noteUserWrite();
+    celebrate(ateBtn.current, `Logged ${product.name}`);
     onLogged();
   };
 
@@ -205,9 +208,11 @@ function ProductResult({ product, model, allergies, justLogged, onLogged, onResc
           <input type="number" inputMode="decimal" value={portion}
             onChange={e => setPortion(Math.max(1, Number(e.target.value) || 0))} />
         </label>
-        <div className="row" style={{ marginBottom: 10 }}>
+        <div className="portion-pick">
           {[0.5, 1, 2].map(m => (
-            <button key={m} className="secondary" onClick={() => setPortion(Math.round(serving * m))}>
+            <button key={m} className={portion === Math.round(serving * m) ? 'sel' : ''}
+              onClick={() => { haptic(); setPortion(Math.round(serving * m)); }}>
+              <span className="pp-plate" style={{ transform: `scale(${0.55 + 0.3 * Math.sqrt(m)})` }} />
               {m === 1 ? `1 serving (${serving} g)` : m === 0.5 ? '½ serving' : '2 servings'}
             </button>
           ))}
@@ -219,8 +224,13 @@ function ProductResult({ product, model, allergies, justLogged, onLogged, onResc
           </label>
         )}
         {justLogged
-          ? <div className="notice">Logged. If symptoms show up later, add them in the Log tab. ReacTrack links them back to what you ate.</div>
-          : <button className="primary" onClick={logEat}>I ate this</button>}
+          ? <button className="primary done" disabled><span className="check-pop"><Icon name="check" /></span>Logged</button>
+          : <button ref={ateBtn} className="primary" onClick={logEat}>I ate this</button>}
+        {justLogged && (
+          <div className="muted small" style={{ marginTop: 8 }}>
+            If symptoms show up later, tap Symptom at the bottom of the home screen. ReacTrack links them back to what you ate.
+          </div>
+        )}
       </div>
 
       <IngredientList product={product} portion={portion} />
@@ -232,7 +242,7 @@ function ProductResult({ product, model, allergies, justLogged, onLogged, onResc
 function ScanBanner({ summary }: { summary: ScanSummary }) {
   const icon = summary.level === 'green' ? 'check' : summary.level === 'gray' ? 'help' : 'alert';
   return (
-    <div className={`banner ${summary.level}`}>
+    <div className={`banner ${summary.level} pop`} role="status">
       <span className="banner-icon"><Icon name={icon} /></span>
       <div>
         <div className="banner-title">{summary.title}</div>
@@ -334,7 +344,7 @@ function ManualEntry({ barcode, netError, onCancel, onSaved }: {
   const [text, setText] = useState('');
   return (
     <div>
-      <PageHead title={netError ? 'Lookup failed' : 'Product not found'} />
+      <h3 style={{ margin: '0 2px 10px' }}>{netError ? 'Lookup failed' : 'Product not found'}</h3>
       <div className="notice">
         {netError
           ? `Couldn't reach Open Food Facts (offline?). You can retry, or enter the label by hand.`
