@@ -9,14 +9,18 @@ const stored = (id: string): boolean | null => {
   } catch { return null; }
 };
 
-/** Opens a topic on the home screen and scrolls to it. */
+/** Opens a topic and scrolls its page down to it. */
 export function openTopic(id: string) {
   window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: id }));
-  requestAnimationFrame(() => document.getElementById(`topic-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  requestAnimationFrame(() => {
+    const el = document.getElementById(`topic-${id}`);
+    const page = el?.closest('.page');
+    if (el && page instanceof HTMLElement) page.scrollTo({ top: Math.max(0, el.offsetTop - 8), behavior: 'smooth' });
+  });
 }
 
 /**
- * One labeled part of the home screen. Its header always shows, with the
+ * One labeled part of a page. Its header always shows, with the
  * current state in a line under the title, so nothing has to be looked for;
  * the body folds open in place. Whether it's open is remembered.
  */

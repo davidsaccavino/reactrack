@@ -116,11 +116,19 @@ function ReadinessCard({ r }: { r: ModelState['readiness'] }) {
   );
 }
 
+/** "Milk / dairy (larger servings)": the engine found the link only above
+ * the middle of the amounts this person usually eats, which "43 g" wouldn't say. */
 function suspectName(s: Suspect) {
-  return s.labels.map((l, i) => {
+  return s.labels.map((l, i) => s.minGrams[s.groups[i]] != null ? `${l} (larger servings)` : l).join(' + ');
+}
+
+/** What "larger servings" means for this link, in grams, for the explainer. */
+function servingNote(s: Suspect): string | null {
+  const parts = s.labels.flatMap((l, i) => {
     const min = s.minGrams[s.groups[i]];
-    return min != null ? `${l} (about ${fmtGrams(min)} or more)` : l;
-  }).join(' + ');
+    return min != null ? [`${lower(l)}, about ${fmtGrams(min)} or more`] : [];
+  });
+  return parts.length ? `"Larger servings" means more than you usually have: ${parts.join('; ')}. Half your servings are at least that much.` : null;
 }
 
 const STRENGTH_LEVEL = { possible: 1, likely: 2, strong: 3 } as const;
@@ -171,6 +179,7 @@ function LinkCard({ s, nShuffles, delay }: { s: Suspect; nShuffles: number; dela
             in at least 19 out of 20 of those. Because it's the strongest of many foods, its real size is more
             likely near the low end of the range.
           </p>
+          {servingNote(s) && <p>{servingNote(s)}</p>}
           <p>
             "Linked" doesn't mean it causes your symptoms. To test it, leave it out for two weeks and see whether
             symptoms ease, ideally with a doctor or dietitian. Don't test a food you've had a serious reaction to.

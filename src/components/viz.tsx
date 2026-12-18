@@ -1,7 +1,7 @@
 // The home screen's charts. Hand-drawn SVG and CSS, no chart library: every
 // value animates with a CSS transition, so a new log moves the picture
 // instead of redrawing it.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { EatEvent, GroupSummary, ReactionEvent } from '../types';
 import { symptomDef } from '../types';
 import type { Range } from '../lib/stats';
@@ -94,7 +94,7 @@ export function CompareDots({ label, k, n, tone }: { label: string; k: number; n
   return (
     <div className="compare-row">
       <div className="cr-label"><span>{label}</span><span>{k} of {n}</span></div>
-      <div className={`dots ${tone}`} role="img" aria-label={`${label}: ${k} of ${n} followed by symptoms`}>
+      <div className={`dots ${tone}`} style={{ '--cols': dots <= 20 ? dots : Math.ceil(dots / 2) } as CSSProperties} role="img" aria-label={`${label}: ${k} of ${n} followed by symptoms`}>
         {Array.from({ length: dots }, (_, i) => (
           <i key={i} className={mounted && i < hits ? 'hit' : ''}
             style={{ transitionDelay: `${Math.min(i, 40) * 18}ms`, transform: mounted ? 'scale(1)' : 'scale(0.4)' }} />
@@ -114,7 +114,7 @@ export function Pips({ level, label }: { level: 1 | 2 | 3; label: string }) {
   );
 }
 
-/** "×2.5" with its likely range drawn on a log scale, with "same as usual" (×1) marked. */
+/** "2.5×" with its likely range drawn on a log scale, with "same as usual" (×1) marked. */
 export function TimesStrip({ ratio }: { ratio: Range }) {
   const mounted = useMounted();
   const est = useCountUp(Number.isFinite(ratio.est) ? ratio.est : 1);
@@ -125,8 +125,8 @@ export function TimesStrip({ ratio }: { ratio: Range }) {
   return (
     <div>
       <div className="multiplier">
-        <span className="mx">×{fmtTimes(est)}</span>
-        <span className="mx-cap">as often, likely ×{fmtTimes(ratio.lo)} to ×{fmtTimes(ratio.hi)}</span>
+        <span className="mx">{fmtTimes(est)}×</span>
+        <span className="mx-cap">as often, likely {fmtTimes(ratio.lo)} to {fmtTimes(ratio.hi)} times</span>
       </div>
       <div className="range-strip" aria-hidden="true">
         <div className="rs-axis" />
