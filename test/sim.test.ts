@@ -126,6 +126,25 @@ const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
   check('gluten, 30 days: found in ≥ 90%', r.found >= 0.9, pct(r.found));
 }
 
+// ---------- a total built up across meals ----------
+{
+  // Hives once the histamine eaten over 12 hours reaches 35 g. Deli meat
+  // (40 g) gets there alone; cheese (30 g) only with more. The engine that
+  // judged each food alone found histamine in 15% at 60 days and flagged
+  // something else in 60% (mostly nitrites, i.e. the deli meat itself).
+  // Measured with totals: 36% / 44.5%.
+  let ready = 0, found = 0;
+  for (let k = 1; k <= N; k++) {
+    const { eats, reactions, checkins } = simulate(k * 7919, { ...BASE, reactSym: 'hives', days: 60,
+      load: { group: 'histamine', thresh: 35, hours: 12 } });
+    const m = trainModel(eats, reactions, checkins);
+    if (!m.ready) continue;
+    ready++;
+    if (m.suspects.some(x => x.groups.includes('load:histamine') || x.groups.includes('histamine'))) found++;
+  }
+  check('histamine total over 12 h, 60 days: found in ≥ 30%', found / Math.max(ready, 1) >= 0.3, pct(found / Math.max(ready, 1)));
+}
+
 // ---------- foods eaten in the same sitting, scanned separately ----------
 {
   // a granola bar (oats, tree nuts) eaten with most yogurts, five minutes apart,

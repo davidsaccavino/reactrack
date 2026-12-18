@@ -225,6 +225,6 @@ export interface RiskAssessment {
   headline?: string;
   detail?: string;
   // groups in this product that belong to a suspect, with the grams in this portion
-  matches: { group: string; label: string; grams: number; refGrams?: number; suspect: Suspect }[];
+  matches: { group: string; label: string; grams: number; refGrams?: number; suspect: Suspect; partOfTotal?: boolean }[];
   readiness: ModelState['readiness'];
 }

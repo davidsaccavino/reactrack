@@ -74,6 +74,20 @@ export const ENGINE = {
   testMaxApart: 4,        // fewer times than this without the suspect, or the logs can already tell
 };
 
+/** Totals across meals (see loadTotals). */
+export const LOAD = {
+  hours: 12,
+  histamine: 'histamine',
+  fodmap: ['fructose', 'polyols', 'fructans', 'gos_legumes', 'garlic', 'onion'],
+};
+export const LOAD_KEYS = { histamine: 'load:histamine', fodmap: 'load:fodmap' } as const;
+export const LOAD_LABEL: Record<string, string> = {
+  [LOAD_KEYS.histamine]: 'Histamine, total over the day',
+  [LOAD_KEYS.fodmap]: 'FODMAPs, total over the day',
+};
+/** Display name for a group key, totals included. */
+export const groupLabel = (g: string) => LOAD_LABEL[g] ?? GROUP_LABEL[g] ?? g;
+
 const SEVERITY_WEIGHT: Record<1 | 2 | 3, number> = { 1: 0.6, 2: 1, 3: 1.4 };
 const CLASS_INDEX: Record<SymptomClass, number> = { gi: 0, skin: 1, neuro: 2, other: 3 };
 const NC = SYMPTOM_CLASSES.length;
@@ -254,11 +268,16 @@ export function trainModel(
   // dose-dependent trigger (e.g. only a glass of milk, not a splash) beat
   // whatever happens to co-occur with its high-dose foods.
   const groupNames = [...new Set(eats.flatMap(e => Object.keys(e.exposures)))].sort();
+  // Totals over the hours before each meal (histamine, FODMAPs): kept beside
+  // the meals' own amounts and looked up through amt().
+  const loads = loadTotals(eats, isQuick);
+  const amt = (i: number, name: string) => loads.values[name]?.[i] ?? eats[i].exposures[name] ?? 0;
   const features: { group: string; minGrams: number }[] = [];
-  for (const g of groupNames) {
-    features.push({ group: g, minGrams: 0 });
-    const doses = eats.filter((e, i) => analysed[i] && !isQuick[i] && (e.exposures[g] ?? 0) > 0)
-      .map(e => e.exposures[g]).sort((a, b) => a - b);
+  for (const g of [...groupNames, ...Object.keys(loads.values)]) {
+    const isLoad = g in loads.values;
+    if (!isLoad) features.push({ group: g, minGrams: 0 });
+    const doses = eats.map((_, i) => i).filter(i => analysed[i] && !isQuick[i] && amt(i, g) > 0)
+      .map(i => amt(i, g)).sort((a, b) => a - b);
     if (doses.length >= 2 * ENGINE.minExposed) {
       const cut = doses[Math.floor(doses.length / 2)];
       const above = doses.filter(d => d >= cut).length;
@@ -267,11 +286,11 @@ export function trainModel(
       }
     }
   }
-  const exposed: number[][] = eats.map((e, i) => {
+  const exposed: number[][] = eats.map((_, i) => {
     const out: number[] = [];
     features.forEach((f, fi) => {
       if (isQuick[i] && f.minGrams > 0) return; // amount unknown
-      const d = e.exposures[f.group] ?? 0; if (d > 0 && d >= f.minGrams) out.push(fi);
+      const d = amt(i, f.group); if (d > 0 && d >= f.minGrams) out.push(fi);
     });
     return out;
   });
@@ -375,7 +394,7 @@ export function trainModel(
         symptomClass: cls,
         nExposed: list.length, nExposedFollowed: list.filter(i => followed[c][i]).length,
         nOther: other.length, nOtherFollowed: other.filter(i => followed[c][i]).length,
-        ...(ex.length ? { adjustedFor: [...new Set(ex.map(x => GROUP_LABEL[features[x].group] ?? features[x].group))] } : {}),
+        ...(ex.length ? { adjustedFor: [...new Set(ex.map(x => groupLabel(features[x].group)))] } : {}),
       });
       if (gi !== undefined && list.length >= ENGINE.minExposed && other.length >= ENGINE.minExposed) {
         fams.push({ c, members, ...splitMembers(members, isQuick), exposedLists: new Map([[gi, list]]), ...stratify(c, own) });
@@ -523,7 +542,7 @@ export function trainModel(
     for (const g of setGroups) {
       const name = features[g].group;
       const doses = exp.filter(i => fl[i] && has(i, g) && !isQuick[i])
-        .map(i => eats[i].exposures[name]).sort((a, b) => a - b);
+        .map(i => amt(i, name)).sort((a, b) => a - b);
       if (doses.length) refDoseGrams[name] = quantile(doses, ENGINE.refDoseQuantile);
       if (features[g].minGrams > 0) minGrams[name] = features[g].minGrams;
     }
@@ -531,7 +550,7 @@ export function trainModel(
     suspects.push({
       symptomClass: SYMPTOM_CLASSES[fam.c],
       groups: setGroups.map(g => features[g].group),
-      labels: setGroups.map(g => GROUP_LABEL[features[g].group] ?? features[g].group),
+      labels: setGroups.map(g => groupLabel(features[g].group)),
       minGrams,
       pValue: p,
       nExposed: exp.length,
@@ -548,7 +567,7 @@ export function trainModel(
     // smaller dose's symptoms are pinned on that companion.
     const anyOf = setGroups.map(g => anyFeature.get(features[g].group) ?? g);
     for (const g of [...setGroups, ...anyOf]) excluded[fam.c].add(g);
-    const dose = (i: number) => setGroups.reduce((a, g) => a + (eats[i].exposures[features[g].group] ?? 0), 0);
+    const dose = (i: number) => setGroups.reduce((a, g) => a + amt(i, features[g].group), 0);
     const doses = fam.members.filter(i => !isQuick[i] && dose(i) > 0).map(dose).sort((a, b) => a - b);
     const cuts = [0.25, 0.5, 0.75].map(q => quantile(doses, q));
     const level = new Uint8Array(eats.length);
@@ -641,6 +660,46 @@ function mergeSitting(a: EatEvent, e: EatEvent): EatEvent {
 
 interface Adjustment { c: number; groups: string[]; level: Uint8Array }
 
+/**
+ * Totals eaten over the LOAD.hours before each meal, the meal included.
+ * Histamine intolerance and FODMAP sensitivity are usually about how much
+ * builds up across meals, not one food: cheese at lunch may be fine and
+ * cheese, cured meat and wine by evening not. FODMAP groups are on different
+ * scales (grams of fructose, a little garlic), so each counts in the
+ * person's own typical servings (its median amount per meal) before adding.
+ * Quick logs have no amounts and add nothing; their own total stays unset.
+ */
+export function loadTotals(eats: EatEvent[], isQuick: Uint8Array): { values: Record<string, Float64Array>; scale: Record<string, number> } {
+  const scale: Record<string, number> = {};
+  for (const g of [...LOAD.fodmap, LOAD.histamine]) {
+    const d = eats.filter((e, i) => !isQuick[i] && !e.unscanned && (e.exposures[g] ?? 0) > 0)
+      .map(e => e.exposures[g]).sort((a, b) => a - b);
+    if (d.length) scale[g] = d[Math.floor(d.length / 2)];
+  }
+  const own = (e: EatEvent, key: string) => key === LOAD_KEYS.histamine
+    ? (e.exposures[LOAD.histamine] ?? 0)
+    : LOAD.fodmap.reduce((a, g) => a + (scale[g] ? (e.exposures[g] ?? 0) / scale[g] : 0), 0);
+  const values: Record<string, Float64Array> = {};
+  const win = LOAD.hours * HOUR;
+  for (const key of Object.values(LOAD_KEYS)) {
+    const v = new Float64Array(eats.length);
+    let any = 0;
+    for (let i = 0, j = 0, sum = 0; i < eats.length; i++) {
+      if (!isQuick[i] && !eats[i].unscanned) sum += own(eats[i], key);
+      while (eats[i].timestamp - eats[j].timestamp >= win) {
+        if (!isQuick[j] && !eats[j].unscanned) sum -= own(eats[j], key);
+        j++;
+      }
+      // a meal adds to the total only if it has some itself, so a plain meal
+      // after a cheese lunch isn't counted as a histamine meal
+      v[i] = isQuick[i] || own(eats[i], key) <= 0 ? 0 : Math.max(0, sum);
+      if (v[i] > 0) any++;
+    }
+    if (any) values[key] = v;
+  }
+  return { values, scale };
+}
+
 /** Tests that would help the logs tell a suspect from what it's eaten with. */
 function suggestTests(eats: EatEvent[], suspects: Suspect[], reactions: ReactionEvent[]): TestSuggestion[] {
   const out: TestSuggestion[] = [];
@@ -709,8 +768,15 @@ export function scoreProduct(model: ModelState, product: Product, portionGrams: 
   const exposures = exposuresForPortion(product, portionGrams);
   const matches: Match[] = [];
   for (const s of model.suspects) for (const g of s.groups) {
+    // a total across meals: this product adds to it if it has any of its groups
+    const parts = g === LOAD_KEYS.histamine ? [LOAD.histamine] : g === LOAD_KEYS.fodmap ? LOAD.fodmap : null;
+    if (parts) {
+      const grams = parts.reduce((a, x) => a + (exposures[x] ?? 0), 0);
+      if (grams > 0) matches.push({ group: g, label: groupLabel(g), grams, suspect: s, partOfTotal: true });
+      continue;
+    }
     const grams = exposures[g] ?? 0;
-    if (grams > 0) matches.push({ group: g, label: GROUP_LABEL[g] ?? g, grams, refGrams: s.refDoseGrams[g], suspect: s });
+    if (grams > 0) matches.push({ group: g, label: groupLabel(g), grams, refGrams: s.refDoseGrams[g], suspect: s });
   }
 
   if (!model.suspects.length) {
@@ -725,7 +791,9 @@ export function scoreProduct(model: ModelState, product: Product, portionGrams: 
   }
 
   const amount = (m: Match) => `${m.label} (about ${fmtGrams(m.grams)})`;
-  const enough = (m: Match) => m.refGrams == null || m.grams >= ENGINE.doseFloorFrac * m.refGrams;
+  const enough = (m: Match) => !m.partOfTotal && (m.refGrams == null || m.grams >= ENGINE.doseFloorFrac * m.refGrams);
+  const total = matches.find(m => m.partOfTotal);
+  const totalOnly = () => total && !matches.some(m => !m.partOfTotal);
   for (const s of model.suspects) {
     const ms = matches.filter(m => m.suspect === s);
     if (ms.length === s.groups.length && ms.every(enough)) {
@@ -739,14 +807,19 @@ export function scoreProduct(model: ModelState, product: Product, portionGrams: 
           : undefined };
     }
   }
-  const small = matches.filter(m => !enough(m));
+  if (totalOnly()) {
+    return { status: 'ok', verdict: 'caution', matches, readiness,
+      headline: `Adds to your ${total!.label.split(',')[0].toLowerCase()} total for the day`,
+      detail: 'Your symptoms seem to follow how much builds up over several meals, not one food. Whether this one matters depends on what else you eat today.' };
+  }
+  const small = matches.filter(m => !enough(m) && !m.partOfTotal);
   if (small.length) {
     const m = small[0];
     return { status: 'ok', verdict: 'caution', matches, readiness,
       headline: `Contains a small amount of a suspected trigger: ${amount(m)}`,
       detail: `That is less than the amounts that were followed by symptoms before (about ${fmtGrams(m.refGrams!)} or more).` };
   }
-  const m = matches[0];
+  const m = matches.find(x => !x.partOfTotal) ?? matches[0];
   return { status: 'ok', verdict: 'caution', matches, readiness,
     headline: `Contains part of a suspected trigger set: ${amount(m)}`,
     detail: `Your logs point to ${m.suspect.labels.join(' + ')} together and cannot tell which one it is.` };
