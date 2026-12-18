@@ -1,0 +1,74 @@
+name: USDA food file
+
+# Builds public/foods/usda-foods-v1.json from USDA FoodData Central (public
+# domain) and commits it, with the build report, to the PR's branch. Runs when
+# the build script or its rules change, or by hand.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/usda-foods.yml
+      - scripts/build-foods.ts
+      - src/lib/foodBuild.ts
+      - src/lib/foodGroups.ts
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: usda-foods-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # only for branches in this repository (a fork's PR gets no write token)
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Download USDA JSON files
+        run: |
+          set -euo pipefail
+          base=https://fdc.nal.usda.gov/fdc-datasets
+          page=$(curl -fsSL https://fdc.nal.usda.gov/download-datasets || true)
+          latest() {
+            echo "$page" | grep -oE "FoodData_Central_$1_json_[0-9-]+\.zip" | sort -uV | tail -1
+          }
+          f=$(latest foundation_food); s=$(latest sr_legacy_food); v=$(latest survey_food)
+          # fall back to known releases if the page's links can't be read
+          f=${f:-FoodData_Central_foundation_food_json_2024-10-31.zip}
+          s=${s:-FoodData_Central_sr_legacy_food_json_2018-04.zip}
+          v=${v:-FoodData_Central_survey_food_json_2024-10-31.zip}
+          mkdir -p "$RUNNER_TEMP/usda"
+          for z in "$f" "$s" "$v"; do
+            echo "Downloading $z"
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/usda/$z" "$base/$z"
+            d="$RUNNER_TEMP/usda/${z%.zip}"
+            mkdir -p "$d" && unzip -q "$RUNNER_TEMP/usda/$z" -d "$d"
+          done
+          ls -lR "$RUNNER_TEMP/usda" | grep -i json
+      - name: Build the food file
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: |
+          set -euo pipefail
+          pick() { find "$RUNNER_TEMP/usda" -path "*$1*" -name '*.json' | head -1; }
+          npx tsx scripts/build-foods.ts "$(pick foundation_food)" "$(pick sr_legacy_food)" "$(pick survey_food)" \
+            | tee scripts/usda-build-report.txt
+      - name: Commit the file to the branch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/foods/usda-foods-v1.json scripts/usda-build-report.txt
+          if git diff --cached --quiet; then echo "No change"; exit 0; fi
+          git commit -m "Build USDA food file (public domain, FoodData Central)"
+          git push

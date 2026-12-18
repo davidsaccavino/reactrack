@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { db, noteUserWrite } from '../db';
 import { CLASS_OF, SYMPTOMS, type SymptomKey, type PortionSize } from '../types';
-import { useEats, useKnownAllergies, fmtTime, toLocalInput, fromLocalInput, eatDetail } from '../hooks';
+import { useEats, useKnownAllergies, useNutrition, fmtTime, toLocalInput, fromLocalInput, eatDetail } from '../hooks';
 import { COMMON_ALLERGIES, COMMON_SENSITIVITIES, groupName } from '../lib/allergies';
 import { exposuresForPortion } from '../lib/off';
 import { celebrate, haptic } from '../lib/feel';
@@ -9,6 +9,7 @@ import { undoAdd } from '../lib/checkin';
 import Icon from '../components/Icon';
 import { CLASS_ICON } from './InsightsPage';
 import { QuickAdd } from './NutritionCards';
+import { FoodSearch } from './FoodSearch';
 
 const clampNow = (t: number) => (Number.isFinite(t) ? Math.min(t, Date.now()) : Date.now());
 const MIN = 60_000;
@@ -125,6 +126,7 @@ function LookbackBar({ window: [w0, w1] }: { window: [number, number] }) {
 export function MealSheet({ onDone, onScan, nutrition }: { onDone: () => void; onScan: () => void; nutrition?: boolean }) {
   const eats = useEats();
   const allergies = useKnownAllergies();
+  const nutritionSettings = useNutrition();
   const [when, setWhen] = useState<When>(NOW);
   const [logged, setLogged] = useState<Set<number>>(new Set());
   const [mealNote, setMealNote] = useState('');
@@ -151,7 +153,7 @@ export function MealSheet({ onDone, onScan, nutrition }: { onDone: () => void; o
     const id = await db.eats.add({
       barcode: e.barcode, productName: e.productName, timestamp: t,
       portionGrams: e.portionGrams, unscanned: e.unscanned || undefined,
-      quick: e.quick || undefined, absent: e.absent, nutrition: e.nutrition,
+      quick: e.quick || undefined, absent: e.absent, nutrition: e.nutrition, size: e.size, food: e.food,
       exposures: product && !e.unscanned && !e.quick ? exposuresForPortion(product, e.portionGrams) : e.exposures,
     });
     await noteUserWrite();
@@ -222,6 +224,11 @@ export function MealSheet({ onDone, onScan, nutrition }: { onDone: () => void; o
           })}
         </div>
       </>}
+
+      {nutrition && (
+        <FoodSearch time={() => whenToTime(when)} weightUnit={nutritionSettings?.weightUnit ?? 'kg'}
+          eats={eats ?? []} onDone={onDone} />
+      )}
 
       <button className="secondary" style={{ marginBottom: 16 }} onClick={onScan}>
         <Icon name="scan" size={20} />Scan a package instead

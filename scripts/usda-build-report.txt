@@ -1,0 +1,32 @@
+Wrote /home/runner/work/reactrack/reactrack/public/foods/usda-foods-v1.json
+  foundation    424 foods  (FoodData_Central_foundation_food_json_2026-10-29.json)
+  sr           7793 foods  (FoodData_Central_sr_legacy_food_json_2018-04.json)
+  survey       5432 foods  (FoodData_Central_survey_food_json_2024-10-31/surveyDownload.json)
+  13649 foods, 2.18 MB raw, 0.47 MB gzipped
+  foods with at least one household measure: 12347
+  foods with calories: 13598
+Survey dishes (FNDDS) ingredient weights:
+  dishes with an ingredient list: 5431
+  every ingredient weighed in grams: 5431
+  some weighed: 0, none weighed: 0
+  ingredients: 18584, with grams: 18584
+  e.g. Topping from vegetable pizza
+         57 g  Olives, ripe, canned (small-extra large)
+        120 g  Sauce, pasta, spaghetti/marinara, ready-to-serve
+         57 g  Peppers, sweet, green, cooked, boiled, drained, without salt
+        142 g  Cheese, mozzarella, low moisture, part-skim
+         57 g  Onions, cooked, boiled, drained, without salt
+  e.g. Topping from meat pizza
+         99 g  Sausage, Italian, pork, mild, cooked, pan-fried
+        142 g  Cheese, mozzarella, low moisture, part-skim
+         53 g  Pepperoni, beef and pork, sliced
+        120 g  Sauce, pasta, spaghetti/marinara, ready-to-serve
+  e.g. Topping from meat and vegetable pizza
+        120 g  Sauce, pasta, spaghetti/marinara, ready-to-serve
+         53 g  Pepperoni, beef and pork, sliced
+        142 g  Cheese, mozzarella, low moisture, part-skim
+         57 g  Peppers, sweet, green, cooked, boiled, drained, without salt
+         57 g  Onions, cooked, boiled, drained, without salt
+         99 g  Sausage, Italian, pork, mild, cooked, pan-fried
+Foods per trigger group:
+  gluten 3033, milk 2718, corn 1802, soy 1696, seed_oils 1694, egg 940, gos_legumes 800, histamine 708, onion 692, tomato 501, fish 500, cocoa 496, citrus 359, shellfish 282, tree_nut 263, caffeine 263, oats 235, alcohol 222, celery 192, peanut 181, garlic 180, capsaicin 106, coconut 93, fructose 89, artificial_sweeteners 67, yeast 66, mustard 58, sesame 55, propionates 16, polyols 5, fructans 5, msg 4, phosphates 4, gums 3, emulsifiers 2
