@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { db, noteUserWrite } from '../db';
 import type { ModelState } from '../types';
 import { useCheckins, useEats, useReactions } from '../hooks';
@@ -7,7 +8,13 @@ import { checkinStreak, localDay, weekGrid } from '../lib/vizData';
 import { celebrate } from '../lib/feel';
 import Icon from '../components/Icon';
 import { DayClock, FoodBubbles, WeekStrip } from '../components/viz';
-import ResultsSection from './InsightsPage';
+import Topic from '../components/Topic';
+import ResultsSection, { AllergiesSection, DoctorReportCard } from './InsightsPage';
+import LogsList from './LogsList';
+import { AboutCard, BackupCard, LookCard, ReminderCard } from './AppCards';
+import { isNative } from '../lib/platform';
+import { DEFAULT_REMINDER, parseReminder } from '../lib/reminderSchedule';
+import { GLASS_KEY, parseGlassMode, type GlassMode } from '../lib/glass';
 
 const DAY = 86400_000;
 
@@ -24,9 +31,10 @@ function useNow(): number {
 }
 
 /**
- * The one screen. Cards come and go, and reorder, with what matters now:
- * a first-run welcome, the day's check-in when it's due, today's clock at the
- * top after a symptom, then results, the four-week strip and the foods eaten.
+ * The one screen. Every feature and every piece of data has a labeled topic
+ * here with its current state on the header, so nothing needs looking for.
+ * The first-run welcome and the day's check-in appear above them when they
+ * apply; the bigger topics start open and the smaller ones fold.
  */
 export default function Home({ model, allergies, onEditAllergies, onLogSymptom, onLogMeal, onScan }: {
   model?: ModelState; allergies?: KnownAllergy[]; onEditAllergies: () => void;
@@ -35,63 +43,135 @@ export default function Home({ model, allergies, onEditAllergies, onLogSymptom, 
   const eats = useEats();
   const reactions = useReactions();
   const checkins = useCheckins();
+  const meta = useLiveQuery(async () => {
+    const [exp, rem, glass] = await Promise.all([
+      db.meta.get('lastExportAt'), db.meta.get('checkinReminder'), db.meta.get(GLASS_KEY)]);
+    return {
+      lastExport: exp?.value as number | undefined,
+      reminder: rem === undefined ? DEFAULT_REMINDER : parseReminder(rem.value),
+      glass: parseGlassMode(glass?.value),
+    };
+  }, []);
   const now = useNow();
-  if (!eats || !reactions || !checkins) return null;
+  if (!eats || !reactions || !checkins || !meta) return null;
 
   const empty = eats.length === 0 && reactions.length === 0;
-  const recentSymptom = reactions.some(r => now - r.timestamp < 12 * 3600_000 && r.timestamp <= now);
   const startToday = new Date(now).setHours(0, 0, 0, 0);
-  const anyToday = eats.some(e => e.timestamp >= startToday) || reactions.some(r => r.timestamp >= startToday);
+  const mealsToday = eats.filter(e => e.timestamp >= startToday && e.timestamp <= now).length;
+  const symptomsToday = reactions.filter(r => r.timestamp >= startToday && r.timestamp <= now).length;
   const days = checkins.map(c => c.day);
   const streak = checkinStreak(days, now);
   const cells = weekGrid(eats.map(e => e.timestamp), reactions.map(r => r.timestamp), days, now);
+  const checked28 = cells.filter(c => c.checked).length;
   const linked = new Set((model?.suspects ?? []).flatMap(s => s.groups));
-
-  const today = anyToday && (
-    <Section key="today" icon="clock" title="Today">
-      <DayClock eats={eats} reactions={reactions} now={now} />
-    </Section>
-  );
+  const foods = model?.groups.filter(g => g.nExposed > 0) ?? [];
+  const diagnosed = allergies?.filter(a => a.kind === 'diagnosed').length ?? 0;
+  const suspected = allergies?.filter(a => a.kind === 'suspected').length ?? 0;
 
   return (
     <div className="feed">
       {empty && <Welcome onScan={onScan} onLogMeal={onLogMeal} onLogSymptom={onLogSymptom} />}
       <CheckIn now={now} checkins={days} reactions={reactions.map(r => r.timestamp)} onLogSymptom={onLogSymptom} />
-      {recentSymptom && today}
-      {!empty && <ResultsSection model={model} allergies={allergies} onEditAllergies={onEditAllergies} />}
-      {!empty && (
-        <Section icon="flame" title="Your last four weeks"
-          aside={streak > 0 ? <span className="streak static"><Icon name="flame" size={16} />{streak} day{streak === 1 ? '' : 's'}</span> : undefined}>
+
+      <Topic id="today" icon="clock" title="Today" defaultOpen
+        summary={mealsToday + symptomsToday === 0 ? 'Nothing logged yet today'
+          : `${count(mealsToday, 'meal')} and ${count(symptomsToday, 'symptom')} so far`}>
+        <div className="card">
+          {mealsToday + symptomsToday > 0
+            ? <DayClock eats={eats} reactions={reactions} now={now} />
+            : <div className="muted small">Meals and symptoms you log today show here on a 24-hour clock.</div>}
+        </div>
+      </Topic>
+
+      <Topic id="results" icon="sparkle" title="What your logs show" defaultOpen summary={resultsSummary(model)}>
+        {model ? <ResultsSection model={model} allergies={allergies} />
+          : <div className="card muted small">Working it out…</div>}
+      </Topic>
+
+      <Topic id="allergies" icon="shield" tone={diagnosed > 0 ? 'red' : undefined} title="Your allergies" defaultOpen
+        summary={!allergies || allergies.length === 0 ? 'None listed'
+          : [diagnosed && `${diagnosed} diagnosed`, suspected && `${suspected} suspected`].filter(Boolean).join(' and ')}>
+        <AllergiesSection model={model} allergies={allergies} onEdit={onEditAllergies} />
+      </Topic>
+
+      <Topic id="weeks" icon="flame" title="Your last four weeks" defaultOpen
+        summary={streak > 0 ? `${streak}-day check-in streak` : `${count(checked28, 'day')} checked in`}>
+        <div className="card">
           <WeekStrip cells={cells} />
           <div className="muted small" style={{ marginTop: 8 }}>
             {streak >= 2 ? `${streak} check-ins in a row. Each one makes your results more reliable.`
               : 'Check in each evening to build a streak. Only checked-in days count as days without symptoms.'}
           </div>
-        </Section>
+        </div>
+      </Topic>
+
+      <Topic id="foods" icon="meal" tone="meal" title="What you eat" defaultOpen
+        summary={foods.length === 0 ? 'Nothing scanned yet'
+          : `${count(foods.length, 'food group')}${linked.size ? `, ${linked.size} linked` : ''}`}>
+        <div className="card">
+          {foods.length > 0 ? <FoodBubbles groups={model!.groups} linked={linked} />
+            : <div className="muted small">Scan the foods you eat and each ingredient group shows here, sized by how often you have it.</div>}
+        </div>
+      </Topic>
+
+      <Topic id="logs" icon="history" title="Everything you've logged"
+        summary={empty ? 'Nothing yet' : `${count(eats.length, 'meal')} and ${count(reactions.length, 'symptom')}`}>
+        <LogsList />
+      </Topic>
+
+      <Topic id="report" icon="file" title="Report for your doctor"
+        summary={empty || !model ? 'Available after your first logs' : 'Ready to make'}>
+        {model ? <DoctorReportCard model={model} allergies={allergies ?? []} />
+          : <div className="card muted small">Working it out…</div>}
+      </Topic>
+
+      <Topic id="backup" icon="save" title="Backup"
+        summary={meta.lastExport ? `Last backed up ${shortDate(meta.lastExport, now)}` : 'Not backed up yet'}>
+        <BackupCard />
+      </Topic>
+
+      {isNative && (
+        <Topic id="reminder" icon="bell" title="Check-in reminder"
+          summary={meta.reminder.enabled ? `Every day at ${clock(meta.reminder.hour, meta.reminder.minute)}` : 'Off'}>
+          <ReminderCard />
+        </Topic>
       )}
-      {!recentSymptom && today}
-      {model && model.groups.some(g => g.nExposed > 0) && (
-        <Section icon="meal" title="What you eat">
-          <FoodBubbles groups={model.groups} linked={linked} />
-        </Section>
-      )}
+
+      <Topic id="look" icon="eye" title="Look" summary={LOOK_LABEL[meta.glass]}>
+        <LookCard />
+      </Topic>
+
+      <Topic id="about" icon="info" title="About and your data" summary="Privacy, limits, and deleting your data">
+        <AboutCard />
+      </Topic>
     </div>
   );
 }
 
-function Section({ icon, title, aside, children }: {
-  icon: 'clock' | 'flame' | 'meal'; title: string; aside?: ReactNode; children: ReactNode;
-}) {
-  return (
-    <div className="card appear">
-      <div className="card-head">
-        <span className={`card-icon${icon === 'meal' ? ' meal' : ''}`}><Icon name={icon} size={20} /></span>
-        <h3 style={{ flex: 1 }}>{title}</h3>
-        {aside}
-      </div>
-      {children}
-    </div>
-  );
+const LOOK_LABEL: Record<GlassMode, string> = { auto: 'Glass, automatic', on: 'Glass, always on', off: 'Solid panels' };
+
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+function resultsSummary(model?: ModelState): string {
+  if (!model) return 'Working it out…';
+  if (!model.ready) {
+    const r = model.readiness;
+    const pct = Math.round(100 * (Math.min(1, r.days / r.daysNeeded) + Math.min(1, r.analysedMeals / r.mealsNeeded)
+      + Math.min(1, r.reactions / r.reactionsNeeded)) / 3);
+    return `Still learning, ${pct}% of the way`;
+  }
+  return model.suspects.length === 0 ? 'No links found yet' : `${count(model.suspects.length, 'food link')} found`;
+}
+
+function shortDate(t: number, now: number): string {
+  const d = Math.floor((new Date(now).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / DAY);
+  if (d <= 0) return 'today';
+  if (d === 1) return 'yesterday';
+  return `${d} days ago`;
+}
+
+function clock(h: number, m: number): string {
+  return new Date(2000, 0, 1, h, m).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
 function Welcome({ onScan, onLogMeal, onLogSymptom }: { onScan: () => void; onLogMeal: () => void; onLogSymptom: () => void }) {

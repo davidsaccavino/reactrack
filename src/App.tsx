@@ -4,11 +4,10 @@ import { db, ensureMappingCurrent, setMeta } from './db';
 import ScanPage from './pages/ScanPage';
 import Home from './pages/Home';
 import { MealSheet, SymptomSheet } from './pages/LogSheets';
-import HistoryPage from './pages/HistoryPage';
-import SettingsPage from './pages/SettingsPage';
 import { useModel, useAllergySetupDone, useKnownAllergies, useCheckins } from './hooks';
 import Icon from './components/Icon';
 import Sheet, { useSheetState } from './components/Sheet';
+import { openTopic } from './components/Topic';
 import AllergySetup from './components/AllergySetup';
 import { isNative } from './lib/platform';
 import { parseReminder } from './lib/reminderSchedule';
@@ -16,14 +15,14 @@ import { checkinStreak } from './lib/vizData';
 import { haptic, onToast } from './lib/feel';
 import { useGlassMode } from './lib/glass';
 
-type SheetKey = 'scan' | 'symptom' | 'meal' | 'history' | 'settings' | 'allergies';
+type SheetKey = 'scan' | 'symptom' | 'meal' | 'allergies';
 const TITLES: Record<SheetKey, string | undefined> = {
-  scan: 'Scan', symptom: 'Log a symptom', meal: 'Log a meal', history: 'History', settings: 'Settings', allergies: undefined,
+  scan: 'Scan', symptom: 'Log a symptom', meal: 'Log a meal', allergies: undefined,
 };
 
 /**
- * One screen: the home feed, with logging and everything else in sheets that
- * slide up over it. The dock holds the three ways to log.
+ * One screen: every feature and all data on the home feed, and the three ways
+ * to log in the dock, which open sheets that slide up over it.
  */
 export default function App() {
   const model = useModel();
@@ -67,12 +66,10 @@ export default function App() {
         <span className="wordmark">ReacTrack</span>
         <span style={{ flex: 1 }} />
         <StreakChip />
-        <button className="icon-btn" aria-label="History" onClick={() => go('history')}><Icon name="history" size={20} /></button>
-        <button className="icon-btn" aria-label="Settings" onClick={() => go('settings')}><Icon name="settings" size={20} /></button>
       </header>
       <main className="app-main">
         {isNative && <ReminderSync />}
-        <BackupReminder onOpen={() => go('settings')} />
+        <BackupReminder onOpen={() => openTopic('backup')} />
         <Home model={model} allergies={allergies}
           onEditAllergies={() => go('allergies')} onLogSymptom={() => go('symptom')}
           onLogMeal={() => go('meal')} onScan={() => go('scan')} />
@@ -87,8 +84,6 @@ export default function App() {
           {sheet === 'scan' && <ScanPage model={model} allergies={allergies} />}
           {sheet === 'symptom' && <SymptomSheet onDone={close} />}
           {sheet === 'meal' && <MealSheet onDone={close} onScan={() => open('scan')} />}
-          {sheet === 'history' && <HistoryPage />}
-          {sheet === 'settings' && <SettingsPage />}
           {sheet === 'allergies' && allergies && <AllergySetup initial={allergies} onDone={close} />}
         </Sheet>
       )}

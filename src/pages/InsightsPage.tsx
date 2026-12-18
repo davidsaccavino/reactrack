@@ -25,12 +25,9 @@ export const CLASS_ICON: Record<SymptomClass, IconName> = { gi: 'gut', skin: 'sk
  * allergies checked against their logs, tests that would settle a tie, and
  * the doctor report.
  */
-export default function ResultsSection({ model, allergies, onEditAllergies }: {
-  model?: ModelState; allergies?: KnownAllergy[]; onEditAllergies: () => void;
-}) {
+export default function ResultsSection({ model, allergies }: { model?: ModelState; allergies?: KnownAllergy[] }) {
   if (!model) return null;
   const diagnosed = (allergies ?? []).filter(a => a.kind === 'diagnosed');
-  const suspected = (allergies ?? []).filter(a => a.kind === 'suspected');
 
   return (
     <>
@@ -55,29 +52,46 @@ export default function ResultsSection({ model, allergies, onEditAllergies }: {
         <TestSuggestions tests={model.tests ?? []} diagnosed={diagnosed} />
       </>}
 
-      {(allergies ?? []).length > 0 && <>
-        <h2>Your allergies & sensitivities</h2>
-        {suspected.map(a => {
-          const check = model.checks.find(c => c.group === a.group);
-          return <CheckCard key={a.id} allergy={a} check={check} model={model} />;
-        })}
-        {diagnosed.length > 0 && (
-          <div className="card appear">
-            <div className="card-head">
-              <span className="card-icon" style={{ background: 'var(--red-bg)', color: 'var(--on-red-bg)' }}><Icon name="shield" size={20} /></span>
-              <h3>Diagnosed</h3>
-              <span className="badge red">Always flagged</span>
-            </div>
-            <div className="chips" style={{ marginBottom: 6 }}>
-              {diagnosed.map(a => <span key={a.id} className="badge red">{allergyName(a)}</span>)}
-            </div>
-            <div className="muted small">Never tested against your logs. Don't eat them to test.</div>
-          </div>
-        )}
-        <button className="text" onClick={onEditAllergies}>Edit your list</button>
-      </>}
+    </>
+  );
+}
 
-      <DoctorReportCard model={model} allergies={allergies ?? []} />
+/** The person's allergy list, always on the home screen: suspected ones with
+ * what the logs say, diagnosed ones as always-flagged chips. */
+export function AllergiesSection({ model, allergies, onEdit }: {
+  model?: ModelState; allergies?: KnownAllergy[]; onEdit: () => void;
+}) {
+  if (!allergies) return null;
+  const diagnosed = allergies.filter(a => a.kind === 'diagnosed');
+  const suspected = allergies.filter(a => a.kind === 'suspected');
+  return (
+    <>
+      {allergies.length === 0 && (
+        <div className="card appear">
+          <div className="muted" style={{ marginBottom: 10 }}>
+            None listed. Add any you have, and ReacTrack flags them when you scan and checks the ones you're unsure of against your logs.
+          </div>
+          <button className="tonal" onClick={onEdit}>Add allergies</button>
+        </div>
+      )}
+      {model && suspected.map(a => {
+        const check = model.checks.find(c => c.group === a.group);
+        return <CheckCard key={a.id} allergy={a} check={check} model={model} />;
+      })}
+      {diagnosed.length > 0 && (
+        <div className="card appear">
+          <div className="card-head">
+            <span className="card-icon" style={{ background: 'var(--red-bg)', color: 'var(--on-red-bg)' }}><Icon name="shield" size={20} /></span>
+            <h3>Diagnosed</h3>
+            <span className="badge red">Always flagged</span>
+          </div>
+          <div className="chips" style={{ marginBottom: 6 }}>
+            {diagnosed.map(a => <span key={a.id} className="badge red">{allergyName(a)}</span>)}
+          </div>
+          <div className="muted small">Never tested against your logs. Don't eat them to test.</div>
+        </div>
+      )}
+      {allergies.length > 0 && <button className="tonal" onClick={onEdit}>Edit your list</button>}
     </>
   );
 }
@@ -343,13 +357,13 @@ function TogetherApart({ together, apart }: { together: number; apart: number })
 }
 
 /** One-page PDF of suspects, ranges and a symptom timeline, made on the device. */
-function DoctorReportCard({ model, allergies }: { model: ModelState; allergies: KnownAllergy[] }) {
+export function DoctorReportCard({ model, allergies }: { model: ModelState; allergies: KnownAllergy[] }) {
   const eats = useEats();
   const reactions = useReactions();
   const checkins = useCheckins();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
-  if (model.nEats === 0 && model.nReactions === 0) return null;
+  const empty = model.nEats === 0 && model.nReactions === 0;
   const make = async () => {
     if (!eats || !reactions || !checkins) return;
     setBusy(true); setMsg(null);
@@ -371,21 +385,21 @@ function DoctorReportCard({ model, allergies }: { model: ModelState; allergies: 
       setBusy(false);
     }
   };
-  return <>
-    <h2>For your doctor</h2>
+  return (
     <div className="card appear">
       <div className="card-head">
         <span className="card-icon"><Icon name="file" size={20} /></span>
-        <h3>One-page report</h3>
+        <h3>Report for your doctor</h3>
       </div>
       <div className="muted small">
-        Linked foods with their ranges, your allergy list and a symptom timeline. Made on this{' '}
-        {isNative ? 'phone' : 'device'}; nothing is uploaded.
+        {empty ? 'Available once you have logged some meals and symptoms. ' : ''}
+        Linked foods with their ranges, your allergy list, a symptom timeline and patterns worth
+        discussing with your doctor. Made on this {isNative ? 'phone' : 'device'}; nothing is uploaded.
       </div>
-      <button className="tonal" style={{ marginTop: 12 }} disabled={busy || !eats || !reactions || !checkins} onClick={make}>
+      <button className="tonal" style={{ marginTop: 12 }} disabled={empty || busy || !eats || !reactions || !checkins} onClick={make}>
         {busy ? 'Making the report…' : isNative ? 'Make and share the report' : 'Download the report'}
       </button>
       {msg && <div className="notice" style={{ marginTop: 10 }}>{msg}</div>}
     </div>
-  </>;
+  );
 }

@@ -2,11 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, exportAll, importAll, markExported, parseBundle, setMeta } from '../db';
 import { persistState, requestPersistence, type PersistState } from '../lib/storage';
-import { fmtTime, useKnownAllergies } from '../hooks';
+import { fmtTime } from '../hooks';
 import { isNative } from '../lib/platform';
 import { DEFAULT_REMINDER, parseReminder, type ReminderSettings } from '../lib/reminderSchedule';
-import { allergyName } from '../lib/allergies';
-import AllergySetup from '../components/AllergySetup';
 import { GLASS_KEY, parseGlassMode, type GlassMode } from '../lib/glass';
 
 const PERSIST_TEXT: Record<PersistState, string> = {
@@ -15,13 +13,12 @@ const PERSIST_TEXT: Record<PersistState, string> = {
   unsupported: 'This browser cannot promise to keep the data. Keep an export as a backup.',
 };
 
-export default function SettingsPage() {
+/** Backup: export, import, and whether the data is safe. */
+export function BackupCard() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [mode, setMode] = useState<'merge' | 'replace'>('merge');
   const [persist, setPersist] = useState<PersistState | null>(null);
-  const allergies = useKnownAllergies();
-  const [editing, setEditing] = useState(false);
   const lastExport = useLiveQuery(() => db.meta.get('lastExportAt'), [])?.value as number | undefined;
   useEffect(() => { if (!isNative) persistState().then(setPersist); }, []);
 
@@ -62,93 +59,60 @@ export default function SettingsPage() {
     }
   };
 
+  return (
+    <div className="card">
+      {msg && <div className="notice">{msg}</div>}
+      <p className="muted small">
+        {isNative
+          ? <>Everything lives on this phone, in the app's private storage, with a second copy the app restores from
+              if the first is ever cleared. Uninstalling the app deletes both, so keep an export. To bring over logs
+              from the web version, export them there and import the file here.</>
+          : <>Everything lives on this device. Clearing browser data clears your logs, so export regularly.{' '}
+              {persist ? PERSIST_TEXT[persist] : ''}</>}{' '}
+        <b>{lastExport ? `Last export: ${fmtTime(lastExport)}.` : 'Not exported yet.'}</b>
+      </p>
+      {persist === 'not-persisted' && (
+        <button className="secondary" style={{ marginBottom: 10 }}
+          onClick={async () => setPersist(await requestPersistence())}>Ask the browser to keep my data</button>
+      )}
+      <button className="primary" onClick={doExport}>Export a backup</button>
+      <div style={{ height: 18 }} />
+      <div className="muted small" style={{ marginBottom: 6 }}>When importing a backup:</div>
+      <div className="seg">
+        <button className={mode === 'merge' ? 'sel' : ''} onClick={() => setMode('merge')}>Add to my logs</button>
+        <button className={mode === 'replace' ? 'sel' : ''} onClick={() => setMode('replace')}>Replace my logs</button>
+      </div>
+      <button className="secondary" onClick={() => fileRef.current?.click()}>Import a backup…</button>
+      <input ref={fileRef} type="file" accept="application/json" hidden
+        onChange={e => { const f = e.target.files?.[0]; if (f) doImport(f); e.target.value = ''; }} />
+    </div>
+  );
+}
+
+/** What the app is and isn't, and the delete-everything button. */
+export function AboutCard() {
+  const [msg, setMsg] = useState<string | null>(null);
   const wipe = async () => {
     if (!confirm('Delete ALL local data? Export first if you want a backup.')) return;
     await Promise.all([db.products.clear(), db.eats.clear(), db.reactions.clear(), db.checkins.clear(),
       db.meta.delete('knownAllergies')]);
     setMsg('All data deleted.');
   };
-
-  if (editing && allergies) {
-    return <AllergySetup initial={allergies} onDone={() => setEditing(false)} />;
-  }
-
   return (
-    <div>
+    <div className="card">
+      <p className="muted small">
+        Trained entirely on-device from your own logs; nothing is uploaded anywhere.
+        Product data comes from Open Food Facts. Ingredient amounts are estimated
+        from label order with anchor ingredients (salt, leavening, preservatives)
+        as calibration points, so they're rough by design.
+      </p>
+      <p className="muted small">
+        This is a pattern-finding tool, not a diagnosis. Correlations here can be
+        confounded (stress, sleep, combinations). Suspected severe allergies
+        (hives, swelling, trouble breathing) belong with an allergist, and this
+        app must not be your safety mechanism for those.
+      </p>
       {msg && <div className="notice">{msg}</div>}
-
-      <div className="card">
-        <h3>Your allergies & sensitivities</h3>
-        {allergies && allergies.length > 0 ? (
-          <div className="chips">
-            {allergies.map(a => (
-              <span key={a.id} className={`badge ${a.kind === 'diagnosed' ? 'red' : 'amber'}`}>
-                {allergyName(a)} · {a.kind === 'diagnosed' ? 'diagnosed' : 'I think so'}
-              </span>
-            ))}
-          </div>
-        ) : <p className="muted">None listed. Add any you have and ReacTrack flags them when you scan.</p>}
-        <button className="tonal" onClick={() => setEditing(true)}>Edit</button>
-      </div>
-
-      <div className="card">
-        <h3>Backup</h3>
-        {isNative ? (
-          <p className="muted small">
-            Everything lives on this phone, in the app's private storage, with a second
-            copy the app restores from if the first is ever cleared. Uninstalling the app
-            deletes both, so keep an export. To bring over logs from the web version,
-            export them there and import the file here.{' '}
-            {lastExport ? `Last export: ${fmtTime(lastExport)}.` : 'Not exported yet.'}
-          </p>
-        ) : (
-          <>
-            <p className="muted small">
-              Everything lives on this device (IndexedDB). Export regularly — clearing
-              browser data clears your logs.
-            </p>
-            <p className="muted small">
-              {persist ? PERSIST_TEXT[persist] : '…'}{' '}
-              {lastExport ? `Last export: ${fmtTime(lastExport)}.` : 'Not exported yet.'}
-            </p>
-          </>
-        )}
-        {persist === 'not-persisted' && (
-          <button className="secondary" style={{ marginBottom: 10 }}
-            onClick={async () => setPersist(await requestPersistence())}>Ask the browser to keep my data</button>
-        )}
-        <button className="primary" onClick={doExport}>Export a backup</button>
-        <div style={{ height: 18 }} />
-        <div className="muted small" style={{ marginBottom: 6 }}>When importing a backup:</div>
-        <div className="seg">
-          <button className={mode === 'merge' ? 'sel' : ''} onClick={() => setMode('merge')}>Add to my logs</button>
-          <button className={mode === 'replace' ? 'sel' : ''} onClick={() => setMode('replace')}>Replace my logs</button>
-        </div>
-        <button className="secondary" onClick={() => fileRef.current?.click()}>Import a backup…</button>
-        <input ref={fileRef} type="file" accept="application/json" hidden
-          onChange={e => { const f = e.target.files?.[0]; if (f) doImport(f); e.target.value = ''; }} />
-      </div>
-
-      {isNative && <ReminderCard />}
-
-      <LookCard />
-
-      <div className="card">
-        <h3>About ReacTrack</h3>
-        <p className="muted small">
-          Trained entirely on-device from your own logs; nothing is uploaded anywhere.
-          Product data comes from Open Food Facts. Ingredient amounts are estimated
-          from label order with anchor ingredients (salt, leavening, preservatives)
-          as calibration points — rough by design.
-        </p>
-        <p className="muted small">
-          This is a pattern-finding tool, not a diagnosis. Correlations here can be
-          confounded (stress, sleep, combinations). Suspected severe allergies —
-          hives, swelling, trouble breathing — belong with an allergist, and this
-          app must not be your safety mechanism for those.
-        </p>
-      </div>
-
       <button className="danger" onClick={wipe}>Delete all data</button>
     </div>
   );
@@ -157,7 +121,7 @@ export default function SettingsPage() {
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
 /** Native app: daily end-of-day check-in reminder. */
-function ReminderCard() {
+export function ReminderCard() {
   const stored = useLiveQuery(() => db.meta.get('checkinReminder'), []);
   const settings: ReminderSettings = stored === undefined ? DEFAULT_REMINDER : parseReminder(stored.value);
   const [note, setNote] = useState<string | null>(null);
@@ -178,7 +142,6 @@ function ReminderCard() {
 
   return (
     <div className="card">
-      <h3>Daily check-in reminder</h3>
       <p className="muted small">
         A notification at the time you pick, on days you haven't checked in yet.
         Only checked-in days count in the analysis.
@@ -205,12 +168,11 @@ const GLASS_TEXT: Record<GlassMode, string> = {
 };
 
 /** Frosted glass on, off, or automatic. */
-function LookCard() {
+export function LookCard() {
   const mode = parseGlassMode(useLiveQuery(() => db.meta.get(GLASS_KEY), [])?.value);
   const opts: [GlassMode, string][] = [['auto', 'Automatic'], ['on', 'Glass'], ['off', 'Solid']];
   return (
     <div className="card">
-      <h3>Look</h3>
       <div className="seg small">
         {opts.map(([k, label]) => (
           <button key={k} className={mode === k ? 'sel' : ''} onClick={() => setMeta(GLASS_KEY, k)}>{label}</button>
