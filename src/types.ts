@@ -179,12 +179,18 @@ export interface FoodChance {
   group: string;
   label: string;
   p: number;                 // chance the food is involved (0-1)
+  riskWithout: number;       // chance of a symptom of this kind after one of its meals, leaving the food out
+  riskWith: number;          // ...and with it, if it is involved
+  mealsPerDay: number;       // how often the person eats it
 }
 
 export interface ClassLikelihoods {
   symptomClass: SymptomClass;
   meals: number;             // meals the model was fitted on
   foods: FoodChance[];       // foods with a chance of at least 2%, highest first
+  // The fitted model, for predicting a meal: features (a group in any amount,
+  // or in at least minGrams) and posterior samples [base log-odds, effect per feature...].
+  posterior?: { features: { group: string; minGrams: number }[]; samples: number[][] };
 }
 
 /** How long after eating this person's symptoms of one kind start, learned

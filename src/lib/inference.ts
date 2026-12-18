@@ -38,7 +38,7 @@
 //    when the user said the list is complete, and never feed a dose.
 
 import type {
-  ClassLikelihoods,
+  ClassLikelihoods, FoodChance,
   EatEvent, ReactionEvent, CheckIn, ModelState, Suspect, GroupSummary,
   RiskAssessment, Product, SymptomClass, GroupCheck, ClassCounts, TestSuggestion, SymptomKey, Timing,
 } from '../types';
@@ -697,25 +697,50 @@ function trainCore(
       // Chance a set of groups is involved: in the model, with its features
       // together raising the odds of symptoms after its meals on average (a
       // food can be in with a smaller amount lowering and a larger raising them).
-      const chance = (names: string[]) => {
+      const sig = (x: number) => 1 / (1 + Math.exp(-x));
+      const timeEff = (smp: Float32Array, r: number) => (covs[r].length ? smp[1 + covs[r][0]] : 0);
+      const judge = (names: string[]) => {
         const mine = new Set(cols.map((f, j) => (names.includes(features[f].group) ? j : -1)).filter(j => j >= 0));
-        if (!mine.size) return 0;
-        const its = feats.map(fs => fs.filter(j => mine.has(j))).filter(fs => fs.length);
-        let hit = 0;
+        const its: { r: number; fs: number[] }[] = [];
+        feats.forEach((fs, r) => { const m = fs.filter(j => mine.has(j)); if (m.length) its.push({ r, fs: m }); });
+        let hit = 0, s0 = 0, s1 = 0, n1 = 0;
         fit.samples.forEach((smp, k) => {
+          // chance of a symptom after one of its meals with the food left out
+          let base0 = 0;
+          for (const { r } of its) base0 += sig(smp[0] + timeEff(smp, r));
+          base0 /= Math.max(1, its.length);
+          s0 += base0;
           let anyIn = false;
           for (const j of mine) if (fit.inSample[k][j]) { anyIn = true; break; }
           if (!anyIn) return;
-          let sum = 0;
-          for (const fs of its) for (const j of fs) sum += smp[q + j];
-          if (sum > 0) hit++;
+          let sum = 0, withIt = 0;
+          for (const { r, fs } of its) {
+            let e = 0; for (const j of fs) e += smp[q + j];
+            sum += e; withIt += sig(smp[0] + timeEff(smp, r) + e);
+          }
+          if (sum > 0) { hit++; s1 += withIt / Math.max(1, its.length); n1++; }
         });
-        return hit / fit.samples.length;
+        const S = fit.samples.length;
+        return {
+          p: hit / S,
+          // the chance of a symptom of this kind after one of its meals, without it and (if it's involved) with it
+          riskWithout: s0 / S, riskWith: n1 ? s1 / n1 : s0 / S,
+          mealsPerDay: its.length / Math.max(1, nDays),
+        };
       };
-      const foods = foodNames.map(g => ({ group: g, label: groupLabel(g), p: chance([g]) }))
+      const foods: FoodChance[] = foodNames.map(g => ({ group: g, label: groupLabel(g), ...judge([g]) }))
         .filter(x => x.p >= 0.02).sort((a, b) => b.p - a.p);
-      out.push({ symptomClass: cls, meals: rows.length, foods });
-      for (const s of base.suspects) if (s.symptomClass === cls) s.probability = chance(s.groups);
+      // A compact copy of the model for predictions (scan risk, guided tests):
+      // the features that were ever in, the time-of-day effect averaged into
+      // the base, one row of coefficients per kept sample.
+      const keepCols = cols.map((_, j) => j).filter(j => fit.pip[j] >= 0.02);
+      const samples = fit.samples.map(smp => {
+        let t = 0; for (let r = 0; r < rows.length; r++) t += timeEff(smp, r);
+        return [smp[0] + t / Math.max(1, rows.length), ...keepCols.map(j => smp[q + j])].map(v => Math.round(v * 1000) / 1000);
+      });
+      out.push({ symptomClass: cls, meals: rows.length, foods,
+        posterior: { features: keepCols.map(j => ({ group: features[cols[j]].group, minGrams: features[cols[j]].minGrams })), samples } });
+      for (const s of base.suspects) if (s.symptomClass === cls) s.probability = judge(s.groups).p;
     });
     base.likelihoods = out;
   };
