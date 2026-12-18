@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { db, noteUserWrite } from '../db';
 import type { EatEvent, Product } from '../types';
-import { fmtTime, foodAmountText, saveNutrition, useNutrition, useNutritionDays } from '../hooks';
+import { fmtTime, foodAmountText, saveNutrition, useDailyTarget, useNutrition, useNutritionDays, type DailyTarget } from '../hooks';
 import {
   fmtKcal, fmtMacro, labelLooksOff, macroShares, mealNutrients, quickAddNutrients,
   type DayTotals, type NutritionSettings,
@@ -40,18 +40,30 @@ function MacroLegend({ t }: { t: { protein: number; fat: number; carbs: number }
 /** Home tile: calories today, or calories left when a goal is set, with the macro bar. */
 export function NutritionTile({ settings, now, onClick }: { settings: NutritionSettings; now: number; onClick: () => void }) {
   const data = useNutritionDays();
-  if (!data) return null;
+  const target = useDailyTarget(settings, now);
+  if (!data || target === undefined) return null;
   const today = localDay(now);
   const t = data.days.find(d => d.day === today) ?? emptyDay(today);
-  const goal = settings.calorieGoal;
+  const goal = target?.kcal;
   const left = goal ? goal - t.kcal : undefined;
+  const macros = `${fmtMacro(t.protein)}${target?.protein ? ` of ${target.protein}` : ''} g protein · ${fmtMacro(t.fat)} g fat · ${fmtMacro(t.carbs)} g carbs`;
+  if (settings.hideCalories) {
+    return (
+      <button className="tile card tile-wide" onClick={onClick}>
+        <span className="tile-top"><span className="tile-icon meal"><Icon name="pie" size={16} /></span>Today's food</span>
+        <b>{t.counted + t.missing === 1 ? '1 meal' : `${t.counted + t.missing} meals`}</b>
+        <MacroBar t={t} />
+        <span className="tile-sub">{macros}</span>
+      </button>
+    );
+  }
   return (
     <button className="tile card tile-wide" onClick={onClick}>
       <span className="tile-top"><span className="tile-icon meal"><Icon name="pie" size={16} /></span>Calories today</span>
-      <b>{left !== undefined ? (left >= 0 ? `${fmtKcal(left)} left` : `${fmtKcal(-left)} over`) : `${fmtKcal(t.kcal)} kcal`}</b>
+      <b>{left !== undefined ? (left >= 0 ? `${fmtKcal(left)} left` : `${fmtKcal(-left)} past target`) : `${fmtKcal(t.kcal)} kcal`}</b>
       <MacroBar t={t} />
       <span className="tile-sub">
-        {goal ? `${fmtKcal(t.kcal)} of ${fmtKcal(goal)} kcal` : `${fmtMacro(t.protein)} g protein · ${fmtMacro(t.fat)} g fat · ${fmtMacro(t.carbs)} g carbs`}
+        {goal ? `${fmtKcal(t.kcal)} of ${fmtKcal(goal)} kcal${target?.protein ? ` · ${fmtMacro(t.protein)} of ${target.protein} g protein` : ''}` : macros}
         {t.missing > 0 ? ` · ${t.missing} without calories` : ''}
       </span>
     </button>
@@ -63,8 +75,10 @@ const FIRST_DAYS = 7, MORE_DAYS = 14;
 /** Your days: each day's meals with their calories, and the day's totals. */
 export function FoodDiary({ settings, now }: { settings: NutritionSettings; now: number }) {
   const data = useNutritionDays();
+  const target = useDailyTarget(settings, now);
   const [shown, setShown] = useState(FIRST_DAYS);
-  if (!data) return null;
+  if (!data || target === undefined) return null;
+  const hide = !!settings.hideCalories;
   const today = localDay(now);
   const days = data.days.some(d => d.day === today) ? data.days : [emptyDay(today), ...data.days];
   const byDay = new Map<string, EatEvent[]>();
@@ -82,14 +96,15 @@ export function FoodDiary({ settings, now }: { settings: NutritionSettings; now:
             <div className="card tight">
               <div className="diary-total">
                 <div className="dt-top">
-                  <b>{fmtKcal(t.kcal)} kcal</b>
-                  {settings.calorieGoal ? <span className="muted small">of {fmtKcal(settings.calorieGoal)}</span> : null}
+                  {hide ? <b>{meals.length === 1 ? '1 meal' : `${meals.length} meals`}</b> : <b>{fmtKcal(t.kcal)} kcal</b>}
+                  {!hide && t.day === today && target ? <span className="muted small">of {fmtKcal(target.kcal)}</span> : null}
                   <span style={{ flex: 1 }} />
                   {t.allLogged && <span className="badge green"><Icon name="check" size={12} /> All logged</span>}
                 </div>
                 <MacroBar t={t} />
                 <MacroLegend t={t} />
-                {(t.missing > 0 || t.macrosPartial) && (
+                {t.day === today && target?.protein ? <TargetLine target={target} t={t} hide={hide} /> : null}
+                {!hide && (t.missing > 0 || t.macrosPartial) && (
                   <div className="muted small">
                     {t.missing > 0 && `${t.missing === 1 ? '1 meal has' : `${t.missing} meals have`} no calorie data, so ${t.missing === 1 ? "it isn't" : "they aren't"} counted. `}
                     {t.macrosPartial && 'Some labels gave calories but not every macro.'}
@@ -97,7 +112,7 @@ export function FoodDiary({ settings, now }: { settings: NutritionSettings; now:
                 )}
               </div>
               {meals.length === 0 && <div className="muted small" style={{ padding: '4px 0 8px' }}>No meals logged yet.</div>}
-              {meals.map(e => <DiaryRow key={e.id} e={e} product={data.products.get(e.barcode)} />)}
+              {meals.map(e => <DiaryRow key={e.id} e={e} product={data.products.get(e.barcode)} hide={hide} />)}
             </div>
           </div>
         );
@@ -109,7 +124,17 @@ export function FoodDiary({ settings, now }: { settings: NutritionSettings; now:
   );
 }
 
-function DiaryRow({ e, product }: { e: EatEvent; product?: Product }) {
+/** Today's macro targets beside what's logged so far. */
+function TargetLine({ target, t, hide }: { target: DailyTarget; t: DayTotals; hide: boolean }) {
+  return (
+    <div className="muted small">
+      Targets: protein {fmtMacro(t.protein)} of {target.protein} g, fat {fmtMacro(t.fat)} of {target.fat} g, carbs {fmtMacro(t.carbs)} of {target.carbs} g
+      {hide ? '' : `, ${fmtKcal(target.kcal)} kcal`}.
+    </div>
+  );
+}
+
+function DiaryRow({ e, product, hide }: { e: EatEvent; product?: Product; hide?: boolean }) {
   const n = mealNutrients(e, product);
   const off = !e.nutrition && !!product && !e.unscanned && !e.quick && labelLooksOff(product.nutriments ?? {});
   return (
@@ -125,7 +150,7 @@ function DiaryRow({ e, product }: { e: EatEvent; product?: Product }) {
         </div>
         {off && <div className="small diary-warn"><Icon name="alert" size={14} /> These label numbers look off: the calories don't match the protein, fat and carbs.</div>}
       </div>
-      <div className="diary-kcal">{n ? <><b>{fmtKcal(n.kcal)}</b><span>kcal</span></> : <span className="muted small">no data</span>}</div>
+      {!hide && <div className="diary-kcal">{n ? <><b>{fmtKcal(n.kcal)}</b><span>kcal</span></> : <span className="muted small">no data</span>}</div>}
     </div>
   );
 }
@@ -227,13 +252,27 @@ export function NutritionSettingsCard() {
           <button className={s.weightUnit === 'lb' ? 'sel' : ''} onClick={() => saveNutrition({ weightUnit: 'lb' })}>Pounds (lb)</button>
           <button className={s.weightUnit === 'kg' ? 'sel' : ''} onClick={() => saveNutrition({ weightUnit: 'kg' })}>Kilograms (kg)</button>
         </div>
-        <p className="muted small" style={{ marginTop: -4 }}>Energy is shown in kcal. Macros are in grams.</p>
+        <p className="muted small" style={{ marginTop: -4 }}>Energy is shown in kcal. Macros are in grams, and protein targets go by your weight unit.</p>
+        <label className="check-row" style={{ minHeight: 44 }}>
+          <input type="checkbox" checked={!s.hideCalories} onChange={e => saveNutrition({ hideCalories: !e.target.checked })} />
+          Show calories
+        </label>
+        <p className="muted small">Turn this off to see your foods and macros without calorie numbers.</p>
+        <label className="check-row" style={{ minHeight: 44 }}>
+          <input type="checkbox" checked={!s.hideWeight} onChange={e => saveNutrition({ hideWeight: !e.target.checked })} />
+          Track weight
+        </label>
+        <p className="muted small">Weigh-ins, the energy estimate and the goal-based target. Off hides them; your weigh-ins stay saved.</p>
+        {s.goal && !s.hideWeight ? (
+          <p className="muted small">Your daily target comes from your goal in the Body section on Your days.</p>
+        ) : <>
         <label className="field">Daily calorie goal (optional)
           <input inputMode="numeric" value={goalText} placeholder="e.g. 2200"
             onChange={e => setGoal(e.target.value)} onBlur={saveGoal}
             onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
         </label>
         {goalBad && <div className="muted small" style={{ marginTop: -8, marginBottom: 8 }}>Enter a number from 500 to 10,000, or leave it blank.</div>}
+        </>}
       </>}
     </div>
   );

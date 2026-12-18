@@ -3,10 +3,10 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import type { ModelState, OtherCause } from '../types';
 import { CLASS_LABEL, OTHER_CAUSES } from '../types';
-import { useCheckins, useEats, useNutrition, useNutritionDays, useReactions } from '../hooks';
+import { useCheckins, useDailyTarget, useEats, useNutrition, useNutritionDays, useReactions } from '../hooks';
 import { FoodDiary, NutritionSettingsCard, NutritionTile } from './NutritionCards';
 import { BodySection, BodySummary } from './BodyCards';
-import { fmtKcal, type NutritionSettings } from '../lib/nutrition';
+import { fmtKcal, fmtMacro, type NutritionSettings } from '../lib/nutrition';
 import type { KnownAllergy } from '../lib/allergies';
 import { checkinStreak, localDay, weekGrid } from '../lib/vizData';
 import { celebrate } from '../lib/feel';
@@ -214,7 +214,7 @@ export function DaysPage({ model, allergies }: { model?: ModelState; allergies?:
           <FoodDiary settings={nutrition} now={d.now} />
         </Topic>
       )}
-      {nutrition?.enabled && (
+      {nutrition?.enabled && !nutrition.hideWeight && (
         <Topic id="body" icon="scale" title="Body" summary={<BodySummary settings={nutrition} now={d.now} />}>
           <BodySection settings={nutrition} now={d.now} />
         </Topic>
@@ -295,16 +295,18 @@ export function DataPage({ model, allergies }: { model?: ModelState; allergies?:
 /** The food diary's header line: today's calories. */
 function DiarySummary({ settings, now }: { settings: NutritionSettings; now: number }) {
   const data = useNutritionDays();
-  if (!data) return <>…</>;
+  const target = useDailyTarget(settings, now);
+  if (!data || target === undefined) return <>…</>;
   const t = data.days.find(x => x.day === localDay(now));
+  if (settings.hideCalories) return <>{`${fmtMacro(t?.protein ?? 0)} g protein today`}</>;
   const kcal = t?.kcal ?? 0;
-  return <>{settings.calorieGoal ? `${fmtKcal(kcal)} of ${fmtKcal(settings.calorieGoal)} kcal today` : `${fmtKcal(kcal)} kcal today`}</>;
+  return <>{target ? `${fmtKcal(kcal)} of ${fmtKcal(target.kcal)} kcal today` : `${fmtKcal(kcal)} kcal today`}</>;
 }
 
 function NutritionSummary() {
   const s = useNutrition();
   if (!s) return <>…</>;
-  return <>{s.enabled ? `On, weight in ${s.weightUnit}${s.calorieGoal ? `, goal ${fmtKcal(s.calorieGoal)} kcal` : ''}` : 'Off'}</>;
+  return <>{s.enabled ? `On, weight in ${s.weightUnit}${s.goal && !s.hideWeight ? ', target from your goal' : s.calorieGoal ? `, goal ${fmtKcal(s.calorieGoal)} kcal` : ''}${s.hideCalories ? ', calories hidden' : ''}` : 'Off'}</>;
 }
 
 const LOOK_LABEL: Record<GlassMode, string> = { auto: 'Glass, automatic', on: 'Glass, always on', off: 'Solid panels' };

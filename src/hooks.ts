@@ -6,6 +6,7 @@ import type { ModelState, EatEvent, ReactionEvent, CheckIn, Product } from './ty
 import { NUTRITION_KEY, dailyTotals, parseNutritionSettings, type DayTotals, type NutritionSettings } from './lib/nutrition';
 import { amountText } from './lib/foods';
 import { dayNumber, estimateExpenditure, fullDayIntake, weightTrend, type Estimate, type Trend, type WeightEntry } from './lib/energy';
+import { computeTarget, type Target } from './lib/target';
 import { localDay } from './lib/vizData';
 import { ALLERGIES_KEY, ALLERGY_SETUP_KEY, groupName, parseAllergies, suspectedGroups, type KnownAllergy } from './lib/allergies';
 
@@ -36,7 +37,7 @@ export function useNutrition(): NutritionSettings | undefined {
 export async function saveNutrition(patch: Partial<NutritionSettings>) {
   const now = parseNutritionSettings((await db.meta.get(NUTRITION_KEY))?.value, locale());
   const next: NutritionSettings = { ...now, ...patch };
-  if (patch.calorieGoal === undefined && 'calorieGoal' in patch) delete next.calorieGoal;
+  for (const k of ['calorieGoal', 'goal', 'body'] as const) if (k in patch && patch[k] === undefined) delete next[k];
   await db.meta.put({ key: NUTRITION_KEY, value: next });
 }
 
@@ -62,6 +63,7 @@ export interface BodyData {
   weights: WeightEntry[];
   trend: Trend | null;
   estimate: Estimate | null;   // null until a body profile and a weigh-in exist
+  target: Target | null;       // null without a goal
   today: number;               // day number
   days: DayTotals[];
 }
@@ -73,8 +75,23 @@ export function useBody(settings: NutritionSettings | undefined, now: number): B
   if (!weights || !data || !settings) return null;
   const today = dayNumber(localDay(now));
   const trend = weightTrend(weights, today);
-  const estimate = settings.body ? estimateExpenditure(settings.body, weights, fullDayIntake(data.days), today) : null;
-  return { weights, trend, estimate, today, days: data.days };
+  const full = fullDayIntake(data.days);
+  const estimate = settings.body ? estimateExpenditure(settings.body, weights, full, today) : null;
+  const target = settings.body && settings.goal && !settings.hideWeight ? computeTarget(settings.body, settings.goal, weights, full, today) : null;
+  return { weights, trend, estimate, target, today, days: data.days };
+}
+
+export interface DailyTarget { kcal: number; protein?: number; fat?: number; carbs?: number; adaptive: boolean }
+
+/** Today's calorie target: the adaptive one when a goal is set, else the goal typed in by hand. */
+export function useDailyTarget(settings: NutritionSettings | undefined, now: number): DailyTarget | null | undefined {
+  const b = useBody(settings, now);
+  if (!settings) return undefined;
+  if (settings.goal && settings.body && !settings.hideWeight) {
+    if (!b) return undefined;
+    if (b.target) return { kcal: b.target.kcal, protein: b.target.protein, fat: b.target.fat, carbs: b.target.carbs, adaptive: true };
+  }
+  return settings.calorieGoal ? { kcal: settings.calorieGoal, adaptive: false } : null;
 }
 
 /** Calorie and macro totals for each day with meals, newest first, from live data. */
