@@ -1,13 +1,14 @@
 import { useState, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import type { ModelState, Suspect, GroupCheck, ClassCounts, SymptomClass, TestSuggestion } from '../types';
+import type { EatEvent, ModelState, Suspect, GroupCheck, ClassCounts, SymptomClass, TestSuggestion } from '../types';
 import { CLASS_LABEL } from '../types';
 import { db } from '../db';
 import { fmtGrams, useCheckins, useEats, useReactions } from '../hooks';
 import { isNative } from '../lib/platform';
 import { buildDoctorReport } from '../lib/doctorReport';
 import { rankLinks, rateRatio, strengthOf, STRENGTH_LEVEL, STRENGTH_MEANS, STRENGTH_MEANS_CHANCE, STRENGTH_WORD } from '../lib/stats';
-import { DoseBars } from './AccuracyCards';
+import { DoseBars, ThresholdStep } from './AccuracyCards';
+import { everyday, servingUnit } from '../lib/servings';
 import { allergyName, checkProductAllergies, groupName, type KnownAllergy } from '../lib/allergies';
 import { GROUP_LABEL } from '../lib/triggers';
 import Icon, { ToneBadge, type IconName, type Tone } from '../components/Icon';
@@ -124,12 +125,34 @@ function suspectName(s: Suspect) {
 }
 
 /** What "larger servings" means for this link, in grams, for the explainer. */
-function servingNote(s: Suspect): string | null {
+function servingNote(s: Suspect, eats?: EatEvent[]): string | null {
   const parts = s.labels.flatMap((l, i) => {
     const min = s.minGrams[s.groups[i]];
-    return min != null ? [`${lower(l)}, about ${fmtGrams(min)} or more`] : [];
+    if (min == null) return [];
+    const unit = eats && servingUnit([s.groups[i]], min, eats);
+    return [`${lower(l)}, about ${unit ? `${everyday(min, unit)} (${fmtGrams(min)})` : fmtGrams(min)} or more`];
   });
   return parts.length ? `"Larger servings" means more than you usually have: ${parts.join('; ')}. Half your servings are at least that much.` : null;
+}
+
+/** The grams behind "symptoms start from about…", for the explainer. */
+function ThresholdNote({ s, sym }: { s: Suspect; sym: string }) {
+  const eats = useEats();
+  const th = s.threshold!;
+  const unit = eats && servingUnit(s.groups, th.from, eats);
+  if (!unit) return null;
+  const food = lower(suspectName(s));
+  return (
+    <p>
+      Where symptoms start: meals with up to {everyday(th.upTo, unit)} ({fmtGrams(th.upTo)} of {food}) were followed
+      by {sym} {Math.round(th.below * 100)}% of the time ({th.nBelow} meals). From {everyday(th.from, unit)}
+      ({fmtGrams(th.from)}) it was {Math.round(th.above * 100)}% ({th.nAbove} meals). The switch is most likely
+      somewhere between {fmtGrams(th.lo)} and {fmtGrams(th.hi)}.
+      {unit.fromProduct ? ` There's no everyday measure for ${food}, so amounts are in ${unit.many}, the product you've logged it in most.` : ''}
+      {' '}Amounts are estimated from ingredient lists, so treat them as rough, and this isn't a safe amount: a
+      smaller serving can still bring symptoms on.
+    </p>
+  );
 }
 
 function LinkCard({ s, nShuffles, delay }: { s: Suspect; nShuffles: number; delay: number }) {
@@ -137,6 +160,7 @@ function LinkCard({ s, nShuffles, delay }: { s: Suspect; nShuffles: number; dela
   const ratio = rateRatio(s.nExposedFollowed, s.nExposed, s.nOtherFollowed, s.nOther);
   const strength = strengthOf(ratio, s.pValue, s.probability);
   const sym = CLASS_LABEL[s.symptomClass];
+  const eats = useEats();
   return (
     <div className="card appear" style={{ animationDelay: `${delay}ms` }}>
       <div className="card-head">
@@ -155,7 +179,8 @@ function LinkCard({ s, nShuffles, delay }: { s: Suspect; nShuffles: number; dela
         <span><i style={{ background: 'var(--symptom)' }} />Symptoms followed</span>
         <span><i style={{ border: '1.5px solid var(--outline)' }} />No symptoms</span>
       </div>
-      {s.dose && <DoseBars dose={s.dose} />}
+      {s.threshold && <ThresholdStep th={s.threshold} groups={s.groups} symptom={sym} />}
+      {s.dose && <DoseBars dose={s.dose} groups={s.groups} />}
       {s.groups.length > 1 && (
         <div className="notice" style={{ marginTop: 10 }}>
           You've almost always eaten these together, so your logs can't tell which one it is.
@@ -164,6 +189,7 @@ function LinkCard({ s, nShuffles, delay }: { s: Suspect; nShuffles: number; dela
       <details className="more">
         <summary>What does this mean?</summary>
         <div className="more-body stack">
+          {s.threshold && <ThresholdNote s={s} sym={sym} />}
           <p>
             Each dot is a meal. A filled dot means {sym} followed it. The big number is how many times as often that
             happened after meals with {lower(name)} than after your other meals. The shaded band is the likely range
@@ -184,7 +210,7 @@ function LinkCard({ s, nShuffles, delay }: { s: Suspect; nShuffles: number; dela
               : <>Link strength {STRENGTH_WORD[strength]} means {STRENGTH_MEANS[strength]}. Weak, Medium and Strong all
                   passed the chance check above; the strength says how big the difference is.</>}
           </p>
-          {servingNote(s) && <p>{servingNote(s)}</p>}
+          {servingNote(s, eats) && <p>{servingNote(s, eats)}</p>}
           <p>
             "Linked" doesn't mean it causes your symptoms. To test it, leave it out for two weeks and see whether
             symptoms ease, ideally with a doctor or dietitian. Don't test a food you've had a serious reaction to.

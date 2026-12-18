@@ -27,6 +27,7 @@ export interface Product {
   brand?: string;
   imageUrl?: string;
   servingGrams?: number; // parsed serving size, if known
+  servingText?: string;  // the package's serving in everyday words ("1 cup"), if it gives one
   ingredients: IngredientInfo[];
   ingredientTree?: import('./lib/off').IngNode[]; // OFF's nested list, kept so mapping fixes can re-run
   allergenTags: string[];  // OFF "en:milk" style tags
@@ -68,6 +69,10 @@ export type PortionSize = 'small' | 'normal' | 'large';
 export interface DoseSteps {
   steps: { meals: number; followed: number }[];  // smaller, middle, larger
   rising: boolean;            // symptoms clearly more common with more of it
+  // 'amount': scanned meals split into thirds by grams of the food, at cuts[0]
+  // and cuts[1]. 'size': quick logs, by the size the person picked.
+  basis?: 'amount' | 'size';
+  cuts?: [number, number];
 }
 
 /** End-of-day check-in: "any symptoms today?". A checked-in day is a day on
@@ -167,6 +172,7 @@ export interface Suspect {
   minGrams: Record<string, number>;     // set when the suspect is "this group in larger amounts" (>= grams)
   probability?: number;      // chance it is involved, from the all-foods model (0-1)
   dose?: DoseSteps;          // set when there are enough meals at each amount to compare
+  threshold?: import('./lib/threshold').Threshold; // amount from which symptoms start to follow it
 }
 
 export interface ModelState {

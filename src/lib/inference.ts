@@ -49,6 +49,7 @@ import { fmtGrams } from './format';
 import { rateDifference, rateRatio, trendZ } from './stats';
 import { fitBayes } from './bayes';
 import { mealFeatures, riskSamples, chanceAfter, spread } from './predict';
+import { findThreshold } from './threshold';
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -667,24 +668,41 @@ function trainCore(
   }
 
   // Does more of it bring symptoms more often? Scanned meals are split into
-  // thirds by amount; quick logs go by the size the person picked.
+  // thirds by amount, so each bar can say how much it was. Quick logs have no
+  // amount; when there aren't enough scanned meals, they go by the size the
+  // person picked. From the scanned meals also: the amount from which symptoms
+  // start to follow it, when the logs show one clearly.
   suspects.forEach((sus, k) => {
     const fl = followed[SYMPTOM_CLASSES.indexOf(sus.symptomClass)];
     const amount = (i: number) => sus.groups.reduce((a, g) => a + amt(i, g), 0);
     const meals = expMeals[k];
-    const scanned = meals.filter(i => !isQuick[i]).map(amount).sort((a, b) => a - b);
-    const cuts = [quantile(scanned, 1 / 3), quantile(scanned, 2 / 3)];
-    const steps = [0, 1, 2].map(() => ({ meals: 0, followed: 0 }));
-    for (const i of meals) {
-      const size = eats[i].size;
-      const lvl = isQuick[i] ? (size === 'small' ? 0 : size === 'large' ? 2 : size === 'normal' ? 1 : -1)
-        : cuts[0] === cuts[1] ? -1 : cuts.filter(c => amount(i) > c).length;
-      if (lvl < 0) continue;
-      steps[lvl].meals++; if (fl[i]) steps[lvl].followed++;
+    const scannedMeals = meals.filter(i => !isQuick[i] && amount(i) > 0);
+    const scanned = scannedMeals.map(amount).sort((a, b) => a - b);
+    const cuts: [number, number] = [quantile(scanned, 1 / 3), quantile(scanned, 2 / 3)];
+    const count = (lvl: (i: number) => number) => {
+      const steps = [0, 1, 2].map(() => ({ meals: 0, followed: 0 }));
+      for (const i of meals) {
+        const l = lvl(i);
+        if (l < 0) continue;
+        steps[l].meals++; if (fl[i]) steps[l].followed++;
+      }
+      return steps.every(st => st.meals >= ENGINE.minDoseMeals) ? steps : null;
+    };
+    const byAmount = cuts[0] < cuts[1]
+      ? count(i => (isQuick[i] || !(amount(i) > 0) ? -1 : cuts.filter(c => amount(i) > c).length)) : null;
+    const bySize = byAmount ? null : count(i => {
+      const size = isQuick[i] ? eats[i].size : undefined;
+      return size === 'small' ? 0 : size === 'normal' ? 1 : size === 'large' ? 2 : -1;
+    });
+    const steps = byAmount ?? bySize;
+    if (steps) {
+      sus.dose = {
+        steps, basis: byAmount ? 'amount' : 'size', ...(byAmount ? { cuts } : {}),
+        rising: trendZ(steps) >= ENGINE.doseTrendZ && steps[2].followed / steps[2].meals > steps[0].followed / steps[0].meals,
+      };
     }
-    if (steps.every(st => st.meals >= ENGINE.minDoseMeals)) {
-      sus.dose = { steps, rising: trendZ(steps) >= ENGINE.doseTrendZ && steps[2].followed / steps[2].meals > steps[0].followed / steps[0].meals };
-    }
+    const th = findThreshold(scannedMeals.map(i => ({ amount: amount(i), followed: !!fl[i] })), sus.rateOther);
+    if (th) sus.threshold = th;
   });
 
   base.suspects = suspects;

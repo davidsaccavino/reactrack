@@ -692,6 +692,22 @@ html, body { overflow: hidden; height: 100%; }
 .dose-bars i { display: block; width: 60%; border-radius: 8px 8px 3px 3px; background: var(--outline); transition: height 0.8s var(--ease-out); }
 .dose-bars i.up { background: var(--symptom); }
 .dose-bars b { margin-top: 4px; font-variant-numeric: tabular-nums; }
-.dose-bars em { font-style: normal; color: var(--muted); }
+.dose-bars em { font-style: normal; color: var(--muted); text-align: center; line-height: 1.2; }
+.dose-caption { text-align: center; color: var(--muted); margin: -2px 0 6px; }
+.threshold { margin-top: 14px; }
+.th-head { display: flex; align-items: center; gap: 6px; font-weight: 600; margin-bottom: 6px; }
+.threshold svg { display: block; width: 100%; height: 64px; }
+.th-band { fill: var(--symptom); opacity: 0.14; }
+.th-axis { stroke: var(--outline); stroke-width: 1; }
+.th-step { fill: none; stroke: var(--symptom); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.th-dot { fill: var(--symptom); }
+.th-labels { display: flex; justify-content: space-between; gap: 12px; font-size: 0.8rem; margin: 4px 0 6px; color: var(--muted); }
+.th-labels b { color: var(--text); font-variant-numeric: tabular-nums; margin-right: 4px; }
+.th-labels .hi b { color: var(--symptom); }
+.th-labels .hi { text-align: right; }
+.portion-pick button.over { box-shadow: inset 0 0 0 2px var(--symptom); }
+.portion-pick .pp-warn { color: var(--symptom); display: inline-flex; vertical-align: -3px; margin-left: 4px; }
+.threshold-note { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; }
+.threshold-note svg { flex: none; color: var(--symptom); margin-top: 2px; }
 .outcome { margin-top: 6px; }
 .cause-chips { margin: 4px 0 12px; }
