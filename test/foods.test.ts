@@ -234,5 +234,32 @@ const food = (id: string, name: string, extra: Partial<GenericFood> = {}): Gener
     `${a.suspects.map(s => s.groups?.join('+')).join(', ')}`);
 }
 
+// ---------- the bundled food file (built in CI from USDA's own files) ----------
+{
+  const path = new URL('../public/foods/usda-foods-v1.json', import.meta.url);
+  const fs = await import('node:fs');
+  const file = JSON.parse(fs.readFileSync(path, 'utf8'));
+  check('bundled file mapped with the current trigger mapping', file.mappingVersion === MAPPING_VERSION, `file ${file.mappingVersion}, app ${MAPPING_VERSION}`);
+  const foods = decodeFoods(file);
+  const by = (src: string) => foods.filter(f => f.source === src).length;
+  check('bundled file has Foundation, SR Legacy and survey foods', by('foundation') > 100 && by('sr') > 5000 && by('survey') > 3000,
+    `foundation ${by('foundation')}, sr ${by('sr')}, survey ${by('survey')}`);
+  check('almost every bundled food has calories', foods.filter(f => f.per100.kcal != null).length / foods.length > 0.98);
+  const ix = buildIndex(foods);
+  const top = (q: string) => searchFoods(ix, q)[0]?.food;
+  const milk = top('whole milk');
+  check('"whole milk" finds a milk with the milk group', !!milk && /milk/i.test(milk.name) && (milk.groups.milk ?? 0) > 0.5, milk?.name);
+  const burger = foods.find(f => /^Cheeseburger/i.test(f.name) && f.source === 'survey');
+  check('a survey cheeseburger carries gluten and milk', !!burger && (burger.groups.gluten ?? 0) > 0 && (burger.groups.milk ?? 0) > 0, burger?.name);
+  const roll = foods.find(f => /^Chicken breast.*roll/i.test(f.name));
+  check('chicken breast roll is not gluten', !roll || !roll.groups.gluten, roll?.name);
+  const banana = top('banana');
+  check('"banana" finds raw banana first', !!banana && /^Bananas?, raw/i.test(banana.name), banana?.name);
+  const t0 = performance.now();
+  for (const q of ['chicken', 'cheddar cheese', 'white rice cooked', 'apple', 'peanut butter']) searchFoods(ix, q);
+  const ms = (performance.now() - t0) / 5;
+  check('search over the full file stays fast', ms < 25, `${ms.toFixed(1)} ms per search`);
+}
+
 console.log(failures ? `\n${failures} failed` : '\nall passed');
 process.exit(failures ? 1 : 0);
