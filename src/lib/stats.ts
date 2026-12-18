@@ -47,12 +47,12 @@ export function rateDifference(k1: number, n1: number, k2: number, n2: number, z
   };
 }
 
-/** "2.5", "12", "1.25" → readable multiplier text. */
+/** "1.6", "12" → readable multiplier text: one decimal below 10, whole
+ * numbers above, so it never claims more precision than the logs have. */
 export function fmtTimes(x: number): string {
   if (!Number.isFinite(x)) return '?';
   if (x >= 10) return String(Math.round(x));
-  if (x >= 2) return x.toFixed(1).replace(/\.0$/, '');
-  return x.toFixed(2).replace(/0$/, '').replace(/\.$/, '');
+  return x.toFixed(1);
 }
 
 export const pct = (x: number) => `${Math.round(x * 100)}%`;

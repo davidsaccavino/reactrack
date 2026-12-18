@@ -1,15 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, noteUserWrite } from '../db';
 import type { ModelState } from '../types';
+import { CLASS_LABEL } from '../types';
 import { useCheckins, useEats, useReactions } from '../hooks';
 import type { KnownAllergy } from '../lib/allergies';
 import { checkinStreak, localDay, weekGrid } from '../lib/vizData';
 import { celebrate } from '../lib/feel';
-import Icon from '../components/Icon';
+import { fmtTimes, rateRatio } from '../lib/stats';
+import Icon, { type IconName } from '../components/Icon';
 import { DayClock, FoodBubbles, WeekStrip } from '../components/viz';
 import Topic from '../components/Topic';
-import ResultsSection, { AllergiesSection, DoctorReportCard } from './InsightsPage';
+import ResultsSection, { AllergiesSection, CLASS_ICON, DoctorReportCard } from './InsightsPage';
 import LogsList from './LogsList';
 import { AboutCard, BackupCard, LookCard, ReminderCard } from './AppCards';
 import { isNative } from '../lib/platform';
@@ -17,6 +19,19 @@ import { DEFAULT_REMINDER, parseReminder } from '../lib/reminderSchedule';
 import { GLASS_KEY, parseGlassMode, type GlassMode } from '../lib/glass';
 
 const DAY = 86400_000;
+
+/**
+ * The pages, left to right. Home sits second so there is a page on each
+ * side of it. New sections go on the page they belong to, with a tile on
+ * Home that shows their state and jumps to them.
+ */
+export const PAGES = ['Your days', 'Home', 'Results', 'Your data'] as const;
+export const HOME_PAGE = 1;
+export const PAGE_OF: Record<string, number> = {
+  today: 0, weeks: 0, logs: 0,
+  results: 2, allergies: 2, foods: 2, report: 2,
+  backup: 3, reminder: 3, look: 3, about: 3,
+};
 
 /** Current time, refreshed every minute so the clock and check-in move on. */
 function useNow(): number {
@@ -30,16 +45,8 @@ function useNow(): number {
   return now;
 }
 
-/**
- * The one screen. Every feature and every piece of data has a labeled topic
- * here with its current state on the header, so nothing needs looking for.
- * The first-run welcome and the day's check-in appear above them when they
- * apply; the bigger topics start open and the smaller ones fold.
- */
-export default function Home({ model, allergies, onEditAllergies, onLogSymptom, onLogMeal, onScan }: {
-  model?: ModelState; allergies?: KnownAllergy[]; onEditAllergies: () => void;
-  onLogSymptom: () => void; onLogMeal: () => void; onScan: () => void;
-}) {
+/** Everything the pages summarize, read once. */
+function useData(model?: ModelState, allergies?: KnownAllergy[]) {
   const eats = useEats();
   const reactions = useReactions();
   const checkins = useCheckins();
@@ -54,102 +61,202 @@ export default function Home({ model, allergies, onEditAllergies, onLogSymptom, 
   }, []);
   const now = useNow();
   if (!eats || !reactions || !checkins || !meta) return null;
-
-  const empty = eats.length === 0 && reactions.length === 0;
   const startToday = new Date(now).setHours(0, 0, 0, 0);
-  const mealsToday = eats.filter(e => e.timestamp >= startToday && e.timestamp <= now).length;
-  const symptomsToday = reactions.filter(r => r.timestamp >= startToday && r.timestamp <= now).length;
   const days = checkins.map(c => c.day);
-  const streak = checkinStreak(days, now);
   const cells = weekGrid(eats.map(e => e.timestamp), reactions.map(r => r.timestamp), days, now);
-  const checked28 = cells.filter(c => c.checked).length;
   const linked = new Set((model?.suspects ?? []).flatMap(s => s.groups));
-  const foods = model?.groups.filter(g => g.nExposed > 0) ?? [];
-  const diagnosed = allergies?.filter(a => a.kind === 'diagnosed').length ?? 0;
-  const suspected = allergies?.filter(a => a.kind === 'suspected').length ?? 0;
+  return {
+    eats, reactions, days, now, meta, cells, linked,
+    empty: eats.length === 0 && reactions.length === 0,
+    mealsToday: eats.filter(e => e.timestamp >= startToday && e.timestamp <= now).length,
+    symptomsToday: reactions.filter(r => r.timestamp >= startToday && r.timestamp <= now).length,
+    streak: checkinStreak(days, now),
+    checked28: cells.filter(c => c.checked).length,
+    foods: model?.groups.filter(g => g.nExposed > 0) ?? [],
+    diagnosed: allergies?.filter(a => a.kind === 'diagnosed').length ?? 0,
+    suspected: allergies?.filter(a => a.kind === 'suspected').length ?? 0,
+  };
+}
+type Data = NonNullable<ReturnType<typeof useData>>;
+
+const summaries = (d: Data, model?: ModelState, allergies?: KnownAllergy[]) => ({
+  today: d.mealsToday + d.symptomsToday === 0 ? 'Nothing logged yet today'
+    : `${count(d.mealsToday, 'meal')} and ${count(d.symptomsToday, 'symptom')} so far`,
+  results: resultsSummary(model),
+  allergies: !allergies || allergies.length === 0 ? 'None listed'
+    : [d.diagnosed && `${d.diagnosed} diagnosed`, d.suspected && `${d.suspected} suspected`].filter(Boolean).join(' and '),
+  weeks: d.streak > 0 ? `${d.streak}-day check-in streak` : `${count(d.checked28, 'day')} checked in`,
+  foods: d.foods.length === 0 ? 'Nothing scanned yet'
+    : `${count(d.foods.length, 'food group')}${d.linked.size ? `, ${d.linked.size} linked` : ''}`,
+  logs: d.empty ? 'Nothing yet' : `${count(d.eats.length, 'meal')} and ${count(d.reactions.length, 'symptom')}`,
+  report: d.empty || !model ? 'Available after your first logs' : 'Ready to make',
+  backup: d.meta.lastExport ? `Last backed up ${shortDate(d.meta.lastExport, d.now)}` : 'Not backed up yet',
+  reminder: d.meta.reminder.enabled ? `Every day at ${clock(d.meta.reminder.hour, d.meta.reminder.minute)}` : 'Off',
+  look: LOOK_LABEL[d.meta.glass],
+  about: 'Privacy, limits, and deleting your data',
+});
+
+/**
+ * The home page: a one-screen summary. Each tile names a part of the app,
+ * shows where it stands and jumps to it, so nothing has to be looked for.
+ */
+export function HomePage({ model, allergies, banner, onJump, onLogSymptom, onLogMeal, onScan }: {
+  model?: ModelState; allergies?: KnownAllergy[]; banner?: ReactNode;
+  onJump: (topic: string) => void; onLogSymptom: () => void; onLogMeal: () => void; onScan: () => void;
+}) {
+  const d = useData(model, allergies);
+  if (!d) return null;
+  // the link with the biggest "times as often"
+  const ranked = (model?.suspects ?? []).map(s => ({ s, r: rateRatio(s.nExposedFollowed, s.nExposed, s.nOtherFollowed, s.nOther) }))
+    .sort((a, b) => (Number.isFinite(b.r.est) ? b.r.est : 0) - (Number.isFinite(a.r.est) ? a.r.est : 0));
+  const top = ranked[0]?.s;
+  const topRatio = ranked[0]?.r;
+  const r = model?.readiness;
+  const learnPct = r ? Math.round(100 * (Math.min(1, r.days / r.daysNeeded) + Math.min(1, r.analysedMeals / r.mealsNeeded)
+    + Math.min(1, r.reactions / r.reactionsNeeded)) / 3) : 0;
+  const backupStale = !d.meta.lastExport || d.now - d.meta.lastExport > 14 * DAY;
 
   return (
     <div className="feed">
-      {empty && <Welcome onScan={onScan} onLogMeal={onLogMeal} onLogSymptom={onLogSymptom} />}
-      <CheckIn now={now} checkins={days} reactions={reactions.map(r => r.timestamp)} onLogSymptom={onLogSymptom} />
+      {d.empty && <Welcome onScan={onScan} onLogMeal={onLogMeal} onLogSymptom={onLogSymptom} />}
+      <CheckIn now={d.now} checkins={d.days} reactions={d.reactions.map(r => r.timestamp)} onLogSymptom={onLogSymptom} />
+      {banner}
 
-      <Topic id="today" icon="clock" title="Today" defaultOpen
-        summary={mealsToday + symptomsToday === 0 ? 'Nothing logged yet today'
-          : `${count(mealsToday, 'meal')} and ${count(symptomsToday, 'symptom')} so far`}>
+      <button className="hero card appear" onClick={() => onJump('results')}>
+        {model?.ready && top && topRatio ? <>
+          <span className="card-icon symptom"><Icon name={CLASS_ICON[top.symptomClass]} size={22} /></span>
+          <span className="hero-text">
+            <span className="hero-k">Strongest link{model.suspects.length > 1 ? ` of ${model.suspects.length}` : ''}</span>
+            <b>{top.labels.join(' + ')}</b>
+            <span className="hero-sub">{cap(CLASS_LABEL[top.symptomClass])}{Number.isFinite(topRatio.est) ? `, ${fmtTimes(topRatio.est)}× as often` : ''}</span>
+          </span>
+        </> : <>
+          <span className="card-icon"><Icon name="sparkle" size={22} /></span>
+          <span className="hero-text">
+            <span className="hero-k">What your logs show</span>
+            <b>{!model ? 'Working it out…' : model.ready ? 'No links found yet' : `Learning, ${learnPct}% of the way`}</b>
+            {model && !model.ready && <span className="hero-bar"><i style={{ width: `${learnPct}%` }} /></span>}
+          </span>
+        </>}
+        <Icon name="chevron" size={20} />
+      </button>
+
+      <div className="tiles">
+        <Tile icon="clock" label="Today" value={`${d.mealsToday} · ${d.symptomsToday}`} sub="meals · symptoms" onClick={() => onJump('today')} />
+        <Tile icon="flame" label="Streak" value={String(d.streak)} sub={d.streak === 1 ? 'day checked in' : 'days checked in'} onClick={() => onJump('weeks')} />
+        <Tile icon="shield" tone={d.diagnosed ? 'red' : undefined} label="Allergies" value={String(d.diagnosed + d.suspected)}
+          sub={d.diagnosed + d.suspected === 0 ? 'none listed' : `${d.diagnosed} diagnosed · ${d.suspected} suspected`} onClick={() => onJump('allergies')} />
+        <Tile icon="meal" tone="meal" label="Foods" value={String(d.foods.length)}
+          sub={d.linked.size ? `groups · ${d.linked.size} linked` : 'food groups'} onClick={() => onJump('foods')} />
+        <Tile icon="history" label="Logs" value={String(d.eats.length + d.reactions.length)}
+          sub={`${d.eats.length} meals · ${d.reactions.length} symptoms`} onClick={() => onJump('logs')} />
+        <Tile icon="file" label="Doctor report" value={d.empty ? 'Later' : 'Ready'} sub="PDF to share" onClick={() => onJump('report')} />
+        <Tile icon="save" tone={backupStale && d.eats.length + d.reactions.length >= 10 ? 'amber' : undefined} label="Backup"
+          value={d.meta.lastExport ? cap(shortDate(d.meta.lastExport, d.now)) : 'Never'} sub="last backup" onClick={() => onJump('backup')} />
+        {isNative
+          ? <Tile icon="bell" label="Reminder" value={d.meta.reminder.enabled ? clock(d.meta.reminder.hour, d.meta.reminder.minute) : 'Off'}
+              sub="daily check-in" onClick={() => onJump('reminder')} />
+          : <Tile icon="eye" label="Look" value={LOOK_SHORT[d.meta.glass]} sub="glass or solid" onClick={() => onJump('look')} />}
+      </div>
+      <div className="tiles-foot">
+        {isNative && <button onClick={() => onJump('look')}><Icon name="eye" size={16} />Look: {LOOK_SHORT[d.meta.glass]}</button>}
+        <button onClick={() => onJump('about')}><Icon name="info" size={16} />About and deleting data</button>
+      </div>
+    </div>
+  );
+}
+
+function Tile({ icon, tone, label, value, sub, onClick }: {
+  icon: IconName; tone?: 'meal' | 'red' | 'amber'; label: string; value: string; sub: string; onClick: () => void;
+}) {
+  return (
+    <button className="tile card" onClick={onClick}>
+      <span className="tile-top"><span className={`tile-icon${tone ? ` ${tone}` : ''}`}><Icon name={icon} size={16} /></span>{label}</span>
+      <b>{value}</b>
+      <span className="tile-sub">{sub}</span>
+    </button>
+  );
+}
+
+/** Left of home: today's clock, the four-week strip, and every log. */
+export function DaysPage({ model, allergies }: { model?: ModelState; allergies?: KnownAllergy[] }) {
+  const d = useData(model, allergies);
+  if (!d) return null;
+  const s = summaries(d, model, allergies);
+  return (
+    <div className="feed">
+      <Topic id="today" icon="clock" title="Today" defaultOpen summary={s.today}>
         <div className="card">
-          {mealsToday + symptomsToday > 0
-            ? <DayClock eats={eats} reactions={reactions} now={now} />
+          {d.mealsToday + d.symptomsToday > 0
+            ? <DayClock eats={d.eats} reactions={d.reactions} now={d.now} />
             : <div className="muted small">Meals and symptoms you log today show here on a 24-hour clock.</div>}
         </div>
       </Topic>
-
-      <Topic id="results" icon="sparkle" title="What your logs show" defaultOpen summary={resultsSummary(model)}>
-        {model ? <ResultsSection model={model} allergies={allergies} />
-          : <div className="card muted small">Working it out…</div>}
-      </Topic>
-
-      <Topic id="allergies" icon="shield" tone={diagnosed > 0 ? 'red' : undefined} title="Your allergies" defaultOpen
-        summary={!allergies || allergies.length === 0 ? 'None listed'
-          : [diagnosed && `${diagnosed} diagnosed`, suspected && `${suspected} suspected`].filter(Boolean).join(' and ')}>
-        <AllergiesSection model={model} allergies={allergies} onEdit={onEditAllergies} />
-      </Topic>
-
-      <Topic id="weeks" icon="flame" title="Your last four weeks" defaultOpen
-        summary={streak > 0 ? `${streak}-day check-in streak` : `${count(checked28, 'day')} checked in`}>
+      <Topic id="weeks" icon="flame" title="Your last four weeks" defaultOpen summary={s.weeks}>
         <div className="card">
-          <WeekStrip cells={cells} />
+          <WeekStrip cells={d.cells} />
           <div className="muted small" style={{ marginTop: 8 }}>
-            {streak >= 2 ? `${streak} check-ins in a row. Each one makes your results more reliable.`
+            {d.streak >= 2 ? `${d.streak} check-ins in a row. Each one makes your results more reliable.`
               : 'Check in each evening to build a streak. Only checked-in days count as days without symptoms.'}
           </div>
         </div>
       </Topic>
-
-      <Topic id="foods" icon="meal" tone="meal" title="What you eat" defaultOpen
-        summary={foods.length === 0 ? 'Nothing scanned yet'
-          : `${count(foods.length, 'food group')}${linked.size ? `, ${linked.size} linked` : ''}`}>
-        <div className="card">
-          {foods.length > 0 ? <FoodBubbles groups={model!.groups} linked={linked} />
-            : <div className="muted small">Scan the foods you eat and each ingredient group shows here, sized by how often you have it.</div>}
-        </div>
-      </Topic>
-
-      <Topic id="logs" icon="history" title="Everything you've logged"
-        summary={empty ? 'Nothing yet' : `${count(eats.length, 'meal')} and ${count(reactions.length, 'symptom')}`}>
+      <Topic id="logs" icon="history" title="Everything you've logged" defaultOpen summary={s.logs}>
         <LogsList />
-      </Topic>
-
-      <Topic id="report" icon="file" title="Report for your doctor"
-        summary={empty || !model ? 'Available after your first logs' : 'Ready to make'}>
-        {model ? <DoctorReportCard model={model} allergies={allergies ?? []} />
-          : <div className="card muted small">Working it out…</div>}
-      </Topic>
-
-      <Topic id="backup" icon="save" title="Backup"
-        summary={meta.lastExport ? `Last backed up ${shortDate(meta.lastExport, now)}` : 'Not backed up yet'}>
-        <BackupCard />
-      </Topic>
-
-      {isNative && (
-        <Topic id="reminder" icon="bell" title="Check-in reminder"
-          summary={meta.reminder.enabled ? `Every day at ${clock(meta.reminder.hour, meta.reminder.minute)}` : 'Off'}>
-          <ReminderCard />
-        </Topic>
-      )}
-
-      <Topic id="look" icon="eye" title="Look" summary={LOOK_LABEL[meta.glass]}>
-        <LookCard />
-      </Topic>
-
-      <Topic id="about" icon="info" title="About and your data" summary="Privacy, limits, and deleting your data">
-        <AboutCard />
       </Topic>
     </div>
   );
 }
 
-const LOOK_LABEL: Record<GlassMode, string> = { auto: 'Glass, automatic', on: 'Glass, always on', off: 'Solid panels' };
+/** Right of home: what the logs show, the allergy list, foods, and the report. */
+export function ResultsPage({ model, allergies, onEditAllergies }: {
+  model?: ModelState; allergies?: KnownAllergy[]; onEditAllergies: () => void;
+}) {
+  const d = useData(model, allergies);
+  if (!d) return null;
+  const s = summaries(d, model, allergies);
+  return (
+    <div className="feed">
+      <Topic id="results" icon="sparkle" title="What your logs show" defaultOpen summary={s.results}>
+        {model ? <ResultsSection model={model} allergies={allergies} />
+          : <div className="card muted small">Working it out…</div>}
+      </Topic>
+      <Topic id="allergies" icon="shield" tone={d.diagnosed > 0 ? 'red' : undefined} title="Your allergies" defaultOpen summary={s.allergies}>
+        <AllergiesSection model={model} allergies={allergies} onEdit={onEditAllergies} />
+      </Topic>
+      <Topic id="foods" icon="meal" tone="meal" title="What you eat" summary={s.foods}>
+        <div className="card">
+          {d.foods.length > 0 ? <FoodBubbles groups={model!.groups} linked={d.linked} />
+            : <div className="muted small">Scan the foods you eat and each ingredient group shows here, sized by how often you have it.</div>}
+        </div>
+      </Topic>
+      <Topic id="report" icon="file" title="Report for your doctor" summary={s.report}>
+        {model ? <DoctorReportCard model={model} allergies={allergies ?? []} />
+          : <div className="card muted small">Working it out…</div>}
+      </Topic>
+    </div>
+  );
+}
 
+/** Far right: backup, reminder, look, and about. */
+export function DataPage({ model, allergies }: { model?: ModelState; allergies?: KnownAllergy[] }) {
+  const d = useData(model, allergies);
+  if (!d) return null;
+  const s = summaries(d, model, allergies);
+  return (
+    <div className="feed">
+      <Topic id="backup" icon="save" title="Backup" defaultOpen summary={s.backup}><BackupCard /></Topic>
+      {isNative && <Topic id="reminder" icon="bell" title="Check-in reminder" defaultOpen summary={s.reminder}><ReminderCard /></Topic>}
+      <Topic id="look" icon="eye" title="Look" defaultOpen summary={s.look}><LookCard /></Topic>
+      <Topic id="about" icon="info" title="About and your data" summary={s.about}><AboutCard /></Topic>
+    </div>
+  );
+}
+
+const LOOK_LABEL: Record<GlassMode, string> = { auto: 'Glass, automatic', on: 'Glass, always on', off: 'Solid panels' };
+const LOOK_SHORT: Record<GlassMode, string> = { auto: 'Auto', on: 'Glass', off: 'Solid' };
+
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 function resultsSummary(model?: ModelState): string {

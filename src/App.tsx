@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, ensureMappingCurrent, setMeta } from './db';
 import ScanPage from './pages/ScanPage';
-import Home from './pages/Home';
+import { DataPage, DaysPage, HOME_PAGE, HomePage, PAGES, PAGE_OF, ResultsPage } from './pages/Home';
 import { MealSheet, SymptomSheet } from './pages/LogSheets';
 import { useModel, useAllergySetupDone, useKnownAllergies, useCheckins } from './hooks';
 import Icon from './components/Icon';
 import Sheet, { useSheetState } from './components/Sheet';
 import { openTopic } from './components/Topic';
+import Pager, { PageTabs } from './components/Pager';
 import AllergySetup from './components/AllergySetup';
 import { isNative } from './lib/platform';
 import { parseReminder } from './lib/reminderSchedule';
@@ -21,14 +22,16 @@ const TITLES: Record<SheetKey, string | undefined> = {
 };
 
 /**
- * One screen: every feature and all data on the home feed, and the three ways
- * to log in the dock, which open sheets that slide up over it.
+ * A home summary with pages you swipe to on either side, every page named in
+ * the tabs under the top bar, and the three ways to log in the dock, which
+ * open sheets that slide up over everything.
  */
 export default function App() {
   const model = useModel();
   const setupDone = useAllergySetupDone();
   const allergies = useKnownAllergies();
   const { sheet, open, close, closing } = useSheetState<SheetKey>();
+  const [page, setPage] = useState(HOME_PAGE);
   useGlassMode();
   // Re-derive stored products and meals if the ingredient mapping changed.
   useEffect(() => { ensureMappingCurrent().catch(e => console.error('remap failed', e)); }, []);
@@ -39,7 +42,7 @@ export default function App() {
     if (!isNative) return;
     let off: (() => void) | undefined, cancelled = false;
     import('./lib/reminders')
-      .then(m => m.onReminderTapped(() => closeRef.current()))
+      .then(m => m.onReminderTapped(() => { closeRef.current(); setPage(HOME_PAGE); }))
       .then(f => { if (cancelled) f(); else off = f; })
       .catch(e => console.error('reminder listener failed', e));
     return () => { cancelled = true; off?.(); };
@@ -58,22 +61,36 @@ export default function App() {
   }
 
   const go = (k: SheetKey) => { haptic(); open(k); };
+  const pick = (i: number) => { if (i !== page) haptic(); setPage(i); };
+  // A tile or a nudge: swipe to the topic's page, then open the topic there.
+  const jump = (topic: string) => {
+    haptic();
+    setPage(PAGE_OF[topic] ?? HOME_PAGE);
+    setTimeout(() => openTopic(topic), 60);
+  };
 
   return (
     <>
       <Aurora />
       <header className="topbar blur">
-        <span className="wordmark">ReacTrack</span>
-        <span style={{ flex: 1 }} />
-        <StreakChip />
+        <div className="topbar-row">
+          <span className="wordmark">ReacTrack</span>
+          <span style={{ flex: 1 }} />
+          <StreakChip />
+        </div>
+        <PageTabs index={page} labels={[...PAGES]} onPick={pick} />
       </header>
-      <main className="app-main">
-        {isNative && <ReminderSync />}
-        <BackupReminder onOpen={() => openTopic('backup')} />
-        <Home model={model} allergies={allergies}
-          onEditAllergies={() => go('allergies')} onLogSymptom={() => go('symptom')}
-          onLogMeal={() => go('meal')} onScan={() => go('scan')} />
-      </main>
+      {isNative && <ReminderSync />}
+      <Pager index={page} onIndex={i => { haptic(); setPage(i); }} labels={[...PAGES]}>
+        {[
+          <DaysPage key="days" model={model} allergies={allergies} />,
+          <HomePage key="home" model={model} allergies={allergies} onJump={jump}
+            banner={<BackupReminder onOpen={() => jump('backup')} />}
+            onLogSymptom={() => go('symptom')} onLogMeal={() => go('meal')} onScan={() => go('scan')} />,
+          <ResultsPage key="results" model={model} allergies={allergies} onEditAllergies={() => go('allergies')} />,
+          <DataPage key="data" model={model} allergies={allergies} />,
+        ]}
+      </Pager>
       <nav className="dock blur" aria-label="Log">
         <button className="dock-sym" onClick={() => go('symptom')}><Icon name="bolt" size={26} />Symptom</button>
         <button className="dock-scan" aria-label="Scan a product" onClick={() => go('scan')}><Icon name="scan" size={32} /></button>
