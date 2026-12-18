@@ -1,9 +1,10 @@
 Wrote /home/runner/work/reactrack/reactrack/public/foods/usda-foods-v1.json
+  foundation    424 foods  (FoodData_Central_foundation_food_json_2026-10-29.json)
   sr           7793 foods  (FoodData_Central_sr_legacy_food_json_2018-04.json)
-  survey       5432 foods  (surveyDownload.json)
-  13225 foods, 2.14 MB raw, 0.46 MB gzipped
-  foods with at least one household measure: 12058
-  foods with calories: 13224
+  survey       5432 foods  (FoodData_Central_survey_food_json_2024-10-31/surveyDownload.json)
+  13649 foods, 2.18 MB raw, 0.47 MB gzipped
+  foods with at least one household measure: 12347
+  foods with calories: 13598
 Survey dishes (FNDDS) ingredient weights:
   dishes with an ingredient list: 5431
   every ingredient weighed in grams: 5431
@@ -28,4 +29,4 @@ Survey dishes (FNDDS) ingredient weights:
          57 g  Onions, cooked, boiled, drained, without salt
          99 g  Sausage, Italian, pork, mild, cooked, pan-fried
 Foods per trigger group:
-  gluten 2977, milk 2682, corn 1794, seed_oils 1691, soy 1690, egg 930, gos_legumes 759, histamine 703, onion 685, cocoa 496, tomato 492, fish 489, citrus 350, shellfish 273, caffeine 263, tree_nut 248, oats 229, alcohol 222, celery 191, garlic 179, peanut 177, capsaicin 104, coconut 91, fructose 86, artificial_sweeteners 67, yeast 66, mustard 57, sesame 54, propionates 16, polyols 5, fructans 5, msg 4, phosphates 4, gums 3, emulsifiers 2
+  gluten 3033, milk 2718, corn 1802, soy 1696, seed_oils 1694, egg 940, gos_legumes 800, histamine 708, onion 692, tomato 501, fish 500, cocoa 496, citrus 359, shellfish 282, tree_nut 263, caffeine 263, oats 235, alcohol 222, celery 192, peanut 181, garlic 180, capsaicin 106, coconut 93, fructose 89, artificial_sweeteners 67, yeast 66, mustard 58, sesame 55, propionates 16, polyols 5, fructans 5, msg 4, phosphates 4, gums 3, emulsifiers 2
