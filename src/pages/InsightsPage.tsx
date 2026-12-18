@@ -134,7 +134,7 @@ function servingNote(s: Suspect): string | null {
 function LinkCard({ s, nShuffles, delay }: { s: Suspect; nShuffles: number; delay: number }) {
   const name = suspectName(s);
   const ratio = rateRatio(s.nExposedFollowed, s.nExposed, s.nOtherFollowed, s.nOther);
-  const strength = strengthOf(ratio, s.pValue);
+  const strength = strengthOf(ratio, s.pValue, s.probability);
   const sym = CLASS_LABEL[s.symptomClass];
   return (
     <div className="card appear" style={{ animationDelay: `${delay}ms` }}>

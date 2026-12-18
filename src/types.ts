@@ -149,6 +149,7 @@ export interface Suspect {
   nOtherFollowed: number;    // ...followed by a reaction of this class
   refDoseGrams: Record<string, number>; // low end of the doses that were followed by a reaction
   minGrams: Record<string, number>;     // set when the suspect is "this group in larger amounts" (>= grams)
+  probability?: number;      // chance it is involved, from the all-foods model (0-1)
 }
 
 export interface ModelState {
@@ -169,11 +170,24 @@ export interface ModelState {
   groups: GroupSummary[];
   checks: GroupCheck[];      // the user's own suspected sensitivities, checked against their logs
   tests: TestSuggestion[];   // ways to separate a suspect from what it's usually eaten with
-  timing?: Timing[];         // onset times learned from this person's own logs (used in place of the general ones)
+  timing?: Timing[];
+  likelihoods?: ClassLikelihoods[]; // per kind of symptom: each food's chance of being involved, all foods at once         // onset times learned from this person's own logs (used in place of the general ones)
 }
 
 /** How long after eating this person's symptoms of one kind start, learned
  * from the meals of a food found for that kind. Hours. */
+export interface FoodChance {
+  group: string;
+  label: string;
+  p: number;                 // chance the food is involved (0-1)
+}
+
+export interface ClassLikelihoods {
+  symptomClass: SymptomClass;
+  meals: number;             // meals the model was fitted on
+  foods: FoodChance[];       // foods with a chance of at least 2%, highest first
+}
+
 export interface Timing {
   symptomClass: SymptomClass;
   symptoms: SymptomKey[];    // the symptoms it applies to

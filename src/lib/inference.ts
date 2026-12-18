@@ -38,6 +38,7 @@
 //    when the user said the list is complete, and never feed a dose.
 
 import type {
+  ClassLikelihoods,
   EatEvent, ReactionEvent, CheckIn, ModelState, Suspect, GroupSummary,
   RiskAssessment, Product, SymptomClass, GroupCheck, ClassCounts, TestSuggestion, SymptomKey, Timing,
 } from '../types';
@@ -46,6 +47,7 @@ import { GROUP_LABEL } from './triggers';
 import { exposuresForPortion } from './off';
 import { fmtGrams } from './format';
 import { rateDifference, rateRatio } from './stats';
+import { fitBayes } from './bayes';
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -240,21 +242,23 @@ function quantile(sorted: number[], q: number): number {
  */
 export function trainModel(
   eatsIn: EatEvent[], reactionsIn: ReactionEvent[], checkins: CheckIn[] = [],
-  checkGroups: string[] = [],
+  checkGroups: string[] = [], opts: { likelihoods?: boolean } = {},
 ): ModelState {
+  const withLikelihoods = opts.likelihoods ?? true;
   const first = trainCore(eatsIn, reactionsIn, checkins, checkGroups);
-  if (!first.ready || !first.timing?.length) return first;
+  if (!first.state.ready || !first.state.timing?.length) { if (withLikelihoods) first.addLikelihoods(); return first.state; }
   const windows: Partial<Record<SymptomKey, [number, number]>> = {};
-  for (const t of first.timing) for (const k of t.symptoms) windows[k] = [t.lo, t.hi];
+  for (const t of first.state.timing) for (const k of t.symptoms) windows[k] = [t.lo, t.hi];
   const second = trainCore(eatsIn, reactionsIn, checkins, checkGroups, windows);
-  second.timing = first.timing;
-  return second;
+  second.state.timing = first.state.timing;
+  if (withLikelihoods) second.addLikelihoods();
+  return second.state;
 }
 
 function trainCore(
   eatsIn: EatEvent[], reactionsIn: ReactionEvent[], checkins: CheckIn[],
   checkGroups: string[], windows?: Partial<Record<SymptomKey, [number, number]>>,
-): ModelState {
+): { state: ModelState; addLikelihoods: () => void } {
   const foods = [...eatsIn].sort((a, b) => a.timestamp - b.timestamp);
   // The unit of analysis is the sitting, not the single food: foods eaten
   // together share one outcome, and counting them one by one would spread
@@ -471,7 +475,7 @@ function trainCore(
   };
 
   const noneExcluded = Array.from({ length: NC }, () => new Set<number>());
-  if (!ready) { finishChecks(null, noneExcluded, []); return base; }
+  if (!ready) { finishChecks(null, noneExcluded, []); return { state: base, addLikelihoods: () => {} }; }
 
   // --- permutation shifts (whole days, circular) ---
   const nShifts = Math.min(nDays - 1, ENGINE.maxPermutations);
@@ -651,8 +655,75 @@ function trainCore(
   finishChecks(nullCredits, excluded, suspects);
   base.tests = suggestTests(foods, suspects, reactions);
   if (!windows) base.timing = learnTiming(eats, times, reactions, ra, suspects, amt, shifts, t0, span);
-  return base;
+
+  // All foods at once (see bayes.ts): each food's chance of being involved.
+  // Run only on the final pass, as it takes the longest.
+  const addLikelihoods = () => {
+    const out: ClassLikelihoods[] = [];
+    const rows = analysedIdx.filter(i => !isQuick[i]);
+    const rowOf = new Int32Array(eats.length).fill(-1);
+    rows.forEach((i, r) => { rowOf[i] = r; });
+    const count = new Int32Array(features.length);
+    for (const i of rows) for (const f of exposed[i]) count[f]++;
+    const col = new Int32Array(features.length).fill(-1);
+    const cols: number[] = [];
+    features.forEach((_, f) => {
+      if (count[f] >= ENGINE.minExposed && rows.length - count[f] >= ENGINE.minExposed) { col[f] = cols.length; cols.push(f); }
+    });
+    if (!cols.length) return;
+    const feats = rows.map(i => exposed[i].filter(f => col[f] >= 0).map(f => col[f]));
+    const covs = rows.map(i => (timeBin[i] ? [timeBin[i] - 1] : []));
+    const foodNames = [...new Set(cols.map(f => features[f].group))];
+    const groupOf = Int32Array.from(cols, f => foodNames.indexOf(features[f].group));
+    SYMPTOM_CLASSES.forEach((cls, c) => {
+      if (classReactions[c] < ENGINE.minReactions) return;
+      const y = Uint8Array.from(rows, i => followed[c][i]);
+      // each symptom of the class, with the model's meals in its window and their timing weights
+      const cands: { rows: Int32Array; k: Float64Array }[] = [];
+      for (let r = 0; r < ra.t.length; r++) {
+        if (ra.cls[r] !== c) continue;
+        const t = ra.t[r], lo = ra.lo[r], hi = ra.hi[r];
+        const rr: number[] = [], kk: number[] = [];
+        for (let i = lowerBound(times, t - hi * HOUR); i < times.length && times[i] <= t - lo * HOUR; i++) {
+          const ri = rowOf[i];
+          if (ri >= 0) { rr.push(ri); kk.push(kernel((t - times[i]) / HOUR, lo, hi)); }
+        }
+        if (rr.length) cands.push({ rows: Int32Array.from(rr), k: Float64Array.from(kk) });
+      }
+      if (!cands.length) return;
+      const fit = fitBayes({ y, feats, covs, nFeat: cols.length, nCov: 7,
+        priorInclusion: Math.min(0.5, BAYES_PRIOR_FOODS / foodNames.length), groupOf, cands }, 1 + c);
+      const q = 8; // intercept + 7 time-of-day columns
+      // Chance a set of groups is involved: in the model, with its features
+      // together raising the odds of symptoms after its meals on average (a
+      // food can be in with a smaller amount lowering and a larger raising them).
+      const chance = (names: string[]) => {
+        const mine = new Set(cols.map((f, j) => (names.includes(features[f].group) ? j : -1)).filter(j => j >= 0));
+        if (!mine.size) return 0;
+        const its = feats.map(fs => fs.filter(j => mine.has(j))).filter(fs => fs.length);
+        let hit = 0;
+        fit.samples.forEach((smp, k) => {
+          let anyIn = false;
+          for (const j of mine) if (fit.inSample[k][j]) { anyIn = true; break; }
+          if (!anyIn) return;
+          let sum = 0;
+          for (const fs of its) for (const j of fs) sum += smp[q + j];
+          if (sum > 0) hit++;
+        });
+        return hit / fit.samples.length;
+      };
+      const foods = foodNames.map(g => ({ group: g, label: groupLabel(g), p: chance([g]) }))
+        .filter(x => x.p >= 0.02).sort((a, b) => b.p - a.p);
+      out.push({ symptomClass: cls, meals: rows.length, foods });
+      for (const s of base.suspects) if (s.symptomClass === cls) s.probability = chance(s.groups);
+    });
+    base.likelihoods = out;
+  };
+  return { state: base, addLikelihoods };
 }
+
+/** Foods expected to be involved per kind of symptom before seeing any logs. */
+export const BAYES_PRIOR_FOODS = 1;
 
 /**
  * How long after eating this person's symptoms start, per kind of symptom,

@@ -63,7 +63,14 @@ export const pct = (x: number) => `${Math.round(x * 100)}%`;
  * its range, and a stricter chance result for "strong".
  */
 export type Strength = 'strong' | 'likely' | 'possible';
-export function strengthOf(ratio: Range, pValue?: number): Strength {
+/**
+ * How sure the app is of a link. With the all-foods model's chance for the
+ * food, that decides it: Strong at 95% or more, Likely at 80% or more (on
+ * varied simulated diets these came true about 96% and 82% of the time).
+ * Without it, the size of the rise in symptoms and the chance check decide.
+ */
+export function strengthOf(ratio: Range, pValue?: number, probability?: number): Strength {
+  if (probability != null) return probability >= 0.95 ? 'strong' : probability >= 0.8 ? 'likely' : 'possible';
   if (ratio.lo >= 3 || (ratio.lo >= 2 && pValue != null && pValue <= 0.01)) return 'strong';
   if (ratio.lo >= 1.5) return 'likely';
   return 'possible';

@@ -106,7 +106,7 @@ export function buildDoctorReport(input: ReportInput): Uint8Array<ArrayBuffer> {
       const ratio = rateRatio(s.nExposedFollowed, s.nExposed, s.nOtherFollowed, s.nOther);
       const a = wilson(s.nExposedFollowed, s.nExposed), b = wilson(s.nOtherFollowed, s.nOther);
       const sym = CLASS_LABEL[s.symptomClass];
-      para(`${suspectTitle(s.labels, s.groups, s.minGrams)}: ${STRENGTH_LABEL[strengthOf(ratio, s.pValue)].toLowerCase()}, ${sym}`, { bold: true, gap: 0 });
+      para(`${suspectTitle(s.labels, s.groups, s.minGrams)}: ${STRENGTH_LABEL[strengthOf(ratio, s.pValue, s.probability)].toLowerCase()}, ${sym}`, { bold: true, gap: 0 });
       para(`${s.nExposedFollowed} of ${s.nExposed} meals with it were followed by ${sym} (${pct(a.est)}, 95% range ${pct(a.lo)}–${pct(a.hi)}), `
         + `against ${s.nOtherFollowed} of ${s.nOther} other meals (${pct(b.est)}, ${pct(b.lo)}–${pct(b.hi)}). `
         + `About ${fmtTimes(ratio.est)} times as often (95% range ${fmtTimes(ratio.lo)} to ${fmtTimes(ratio.hi)}). `
