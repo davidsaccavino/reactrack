@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import { db, noteUserWrite } from '../db';
 import { SYMPTOMS, type SymptomKey } from '../types';
-import { useEats, useReactions, useCheckins, fmtTime, toLocalInput, fromLocalInput } from '../hooks';
+import { useEats, useReactions, useCheckins, useKnownAllergies, fmtTime, toLocalInput, fromLocalInput, eatDetail } from '../hooks';
+import { COMMON_ALLERGIES, COMMON_SENSITIVITIES, groupName } from '../lib/allergies';
 import { exposuresForPortion } from '../lib/off';
 import { dayKey } from '../lib/inference';
 import Icon, { PageHead } from '../components/Icon';
@@ -33,6 +34,19 @@ export default function LogPage() {
   const [mealWhen, setMealWhen] = useState(() => toLocalInput(Date.now()));
   const [mealNote, setMealNote] = useState('');
   const [mealSaved, setMealSaved] = useState('');
+  const [place, setPlace] = useState<'home' | 'out'>('home');
+  const [picked, setPicked] = useState<string[]>([]);
+  const [listedAll, setListedAll] = useState(false); // "none of the other foods were in it"
+  const allergies = useKnownAllergies();
+  // the person's own allergies and sensitivities first, then the common ones
+  const [moreChips, setMoreChips] = useState(false);
+  const firstChips = [...new Set([
+    ...(allergies ?? []).map(a => a.group).filter((g): g is string => !!g),
+    ...COMMON_ALLERGIES,
+  ])];
+  const chipGroups = moreChips
+    ? [...new Set([...firstChips, ...COMMON_SENSITIVITIES])]
+    : [...new Set([...firstChips, ...picked])];
 
   const relog = async (eatId: number) => {
     const e = eats?.find(x => x.id === eatId);
@@ -41,26 +55,50 @@ export default function LogPage() {
     await db.eats.add({
       barcode: e.barcode, productName: e.productName, timestamp: clampNow(fromLocalInput(mealWhen)),
       portionGrams: e.portionGrams, unscanned: e.unscanned || undefined,
-      exposures: product && !e.unscanned ? exposuresForPortion(product, e.portionGrams) : e.exposures,
+      quick: e.quick || undefined, absent: e.absent,
+      exposures: product && !e.unscanned && !e.quick ? exposuresForPortion(product, e.portionGrams) : e.exposures,
     });
     await noteUserWrite();
     setMealSaved(`Logged ${e.productName} at ${fmtTime(clampNow(fromLocalInput(mealWhen)))}.`);
     setTimeout(() => setMealSaved(''), 2500);
   };
 
-  // A meal with unknown ingredients: it never counts as exposed or unexposed,
-  // but it takes its share of the blame for a symptom that follows it.
-  const logUnscanned = async () => {
+  // With nothing ticked, a meal's ingredients are unknown: it never counts as
+  // exposed or unexposed, but takes its share of the blame for a symptom that
+  // follows it. A quick log names the foods the person knows were in it (no
+  // amounts); with "nothing else" ticked, the other foods on the list count as
+  // known to be absent.
+  const logMeal = async () => {
     const t = clampNow(fromLocalInput(mealWhen));
-    await db.eats.add({
-      barcode: 'unscanned', productName: mealNote.trim() || 'Meal I didn\'t scan',
-      timestamp: t, portionGrams: 0, exposures: {}, unscanned: true,
-    });
+    const name = mealNote.trim() || (place === 'out' ? 'Meal out' : 'Home-cooked meal');
+    if (picked.length) {
+      await db.eats.add({
+        barcode: 'quick', productName: name, timestamp: t, portionGrams: 0,
+        exposures: Object.fromEntries(picked.map(g => [g, 1])), quick: true,
+        absent: listedAll ? chipGroups.filter(g => !picked.includes(g)) : undefined,
+      });
+    } else {
+      await db.eats.add({
+        barcode: 'unscanned', productName: name,
+        timestamp: t, portionGrams: 0, exposures: {}, unscanned: true,
+      });
+    }
     await noteUserWrite();
-    setMealNote('');
-    setMealSaved(`Logged an unscanned meal at ${fmtTime(t)}.`);
+    setMealNote(''); setPicked([]); setListedAll(false);
+    setMealSaved(`Logged ${name} at ${fmtTime(t)}.`);
     setTimeout(() => setMealSaved(''), 2500);
   };
+  const toggle = (g: string) => setPicked(x => x.includes(g) ? x.filter(y => y !== g) : [...x, g]);
+
+  // recent foods, each once (the newest log of it)
+  const recent: NonNullable<typeof eats> = [];
+  const seen = new Set<string>();
+  for (const e of eats ?? []) {
+    const key = e.quick || e.unscanned ? `${e.barcode}|${e.productName}|${Object.keys(e.exposures).sort().join(',')}` : e.barcode;
+    if (seen.has(key)) continue;
+    seen.add(key); recent.push(e);
+    if (recent.length >= 10) break;
+  }
 
   const win = symptom ? SYMPTOMS.find(s => s.key === symptom)!.windowHours : null;
 
@@ -102,24 +140,48 @@ export default function LogPage() {
           <input type="datetime-local" value={mealWhen} max={toLocalInput(Date.now())}
             onChange={e => setMealWhen(e.target.value)} />
         </label>
+        <div className="seg small">
+          <button className={place === 'home' ? 'sel' : ''} onClick={() => setPlace('home')}>Cooked at home</button>
+          <button className={place === 'out' ? 'sel' : ''} onClick={() => setPlace('out')}>Restaurant or takeout</button>
+        </div>
         <label className="field">What was it? (optional)
-          <input value={mealNote} onChange={e => setMealNote(e.target.value)} placeholder="e.g. takeout pad thai" />
+          <input value={mealNote} onChange={e => setMealNote(e.target.value)}
+            placeholder={place === 'out' ? 'e.g. takeout pad thai' : 'e.g. chicken stir-fry'} />
         </label>
-        <button className="tonal" onClick={logUnscanned}>Log this meal</button>
+        <div className="field-label">What was in it? Tap any you know</div>
+        <div className="chips">
+          {chipGroups.map(g => (
+            <button key={g} className={`chip${picked.includes(g) ? ' sel' : ''}`} onClick={() => toggle(g)}>{groupName(g)}</button>
+          ))}
+          {!moreChips && <button className="text" onClick={() => setMoreChips(true)}>More foods</button>}
+        </div>
+        {picked.length > 0 && (
+          <label className="check-row" style={{ marginBottom: 12 }}>
+            <input type="checkbox" checked={listedAll} onChange={e => setListedAll(e.target.checked)} />
+            <span>None of the other foods above were in it</span>
+          </label>
+        )}
+        <button className="tonal" onClick={logMeal}>Log this meal</button>
         <div className="muted small" style={{ marginTop: 8 }}>
-          Its ingredients are unknown, so it doesn't count for or against any food. It keeps a symptom
-          after it from being blamed only on the food you scanned.
+          {picked.length === 0
+            ? <>With nothing tapped, its ingredients are unknown: it doesn't count for or against any food, but it
+                keeps a symptom after it from being blamed only on the food you scanned.</>
+            : listedAll
+              ? <>It counts for the foods you tapped and against the other foods shown above. It doesn't count
+                  toward amounts, which need a scanned label.</>
+              : <>It counts for the foods you tapped. The other foods on the list are left unknown, since a
+                  {place === 'out' ? ' restaurant' : ''} meal can hide ingredients like butter or garlic.</>}
         </div>
       </div>
       <h2>Ate one of these again?</h2>
       <p className="section-note">Tap to log it at the time above.</p>
       <div className="card tight">
-        {(eats ?? []).slice(0, 8).map(e => (
+        {recent.map(e => (
           <div className="timeline-item" key={e.id}>
             <div className="timeline-icon"><Icon name="meal" size={20} /></div>
             <div className="timeline-body">
               <div>{e.productName}</div>
-              <div className="muted small">{fmtTime(e.timestamp)} · {Math.round(e.portionGrams)} g</div>
+              <div className="muted small">{fmtTime(e.timestamp)} · {eatDetail(e)}</div>
             </div>
             <button className="timeline-del" aria-label="Ate this again at the time above" title="Ate this again at the time above"
               onClick={() => relog(e.id!)}><Icon name="repeat" size={20} /></button>

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { db } from './db';
 import { trainModel } from './lib/inference';
 import type { ModelState, EatEvent, ReactionEvent, CheckIn } from './types';
-import { ALLERGIES_KEY, ALLERGY_SETUP_KEY, parseAllergies, suspectedGroups, type KnownAllergy } from './lib/allergies';
+import { ALLERGIES_KEY, ALLERGY_SETUP_KEY, groupName, parseAllergies, suspectedGroups, type KnownAllergy } from './lib/allergies';
 
 export function useEats() {
   return useLiveQuery(() => db.eats.orderBy('timestamp').reverse().toArray(), []) ?? undefined;
@@ -80,6 +80,16 @@ export const fmtTime = (t: number) =>
   new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 export { fmtGrams } from './lib/format';
+
+/** The second line under a meal in lists: its amount, or how it was logged. */
+export function eatDetail(e: EatEvent): string {
+  if (e.quick) {
+    const names = Object.keys(e.exposures).map(g => groupName(g).toLowerCase());
+    return `quick log${names.length ? `: ${names.join(', ')}` : ''}${e.absent?.length ? ', nothing else on the list' : ''}`;
+  }
+  if (e.unscanned) return 'not scanned';
+  return `${Math.round(e.portionGrams)} g`;
+}
 
 /** datetime-local <-> epoch ms helpers (local time) */
 export function toLocalInput(ms: number): string {

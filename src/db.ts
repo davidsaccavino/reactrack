@@ -61,7 +61,7 @@ export async function ensureMappingCurrent(): Promise<{ products: number; eats: 
     const eats = await db.eats.toArray();
     const changed: EatEvent[] = [];
     for (const e of eats) {
-      if (e.unscanned) continue;
+      if (e.unscanned || e.quick) continue; // no product behind it
       const p = byBarcode.get(e.barcode);
       if (!p) {
         // product missing from the cache: at least drop groups that no longer exist

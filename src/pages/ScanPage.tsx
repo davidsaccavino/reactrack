@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { db, noteUserWrite } from '../db';
-import { lookupProduct, productFromManualEntry, exposuresForPortion } from '../lib/off';
+import { lookupProduct, productFromManualEntry, exposuresForPortion, hasIngredientList, withLabelText } from '../lib/off';
 import { startScanner, type StopFn } from '../lib/scanner';
 import { isNative } from '../lib/platform';
 import { scoreProduct } from '../lib/inference';
@@ -40,7 +40,10 @@ export default function ScanPage({ model, allergies }: { model?: ModelState; all
       if (!product || Date.now() - product.fetchedAt > 30 * 86400_000
         || (product.source === 'off' && product.traceTags === undefined)) {
         try {
-          const fresh = await lookupProduct(code);
+          let fresh = await lookupProduct(code);
+          // keep a list the person added from the label while Open Food Facts still has none
+          if (fresh && cached?.source === 'manual' && cached.ingredientsText && !hasIngredientList(fresh))
+            fresh = withLabelText(fresh, cached.ingredientsText);
           if (fresh) { product = fresh; await db.products.put(fresh); }
         } catch (e) {
           if (!product) throw e;
@@ -140,6 +143,7 @@ export default function ScanPage({ model, allergies }: { model?: ModelState; all
       allergies={allergies ?? []}
       justLogged={phase.kind === 'logged'}
       onLogged={() => setPhase({ kind: 'logged', product: phase.product })}
+      onProductChanged={p => setPhase({ kind: 'result', product: p })}
       onRescan={() => {
         setPhase({ kind: 'scanning' });
         if (isNative) void openNativeScanner();
@@ -150,9 +154,9 @@ export default function ScanPage({ model, allergies }: { model?: ModelState; all
 
 // ---------- product result + risk ----------
 
-function ProductResult({ product, model, allergies, justLogged, onLogged, onRescan }: {
+function ProductResult({ product, model, allergies, justLogged, onLogged, onRescan, onProductChanged }: {
   product: Product; model?: ModelState; allergies: KnownAllergy[]; justLogged: boolean;
-  onLogged: () => void; onRescan: () => void;
+  onLogged: () => void; onRescan: () => void; onProductChanged: (p: Product) => void;
 }) {
   const serving = product.servingGrams ?? 100;
   const [portion, setPortion] = useState(serving);
@@ -185,6 +189,14 @@ function ProductResult({ product, model, allergies, justLogged, onLogged, onResc
       </div>
 
       {summary && <ScanBanner summary={summary} />}
+      {!hasIngredientList(product) && !justLogged && (
+        <AddLabelCard onSave={async text => {
+          const p = withLabelText(product, text);
+          await db.products.put(p);
+          await noteUserWrite();
+          onProductChanged(p);
+        }} />
+      )}
       {risk && <RiskCard risk={risk} />}
 
       <div className="card">
@@ -326,17 +338,15 @@ function ManualEntry({ barcode, netError, onCancel, onSaved }: {
       <div className="notice">
         {netError
           ? `Couldn't reach Open Food Facts (offline?). You can retry, or enter the label by hand.`
-          : `Barcode ${barcode} isn't in Open Food Facts yet. Type the product name and copy the ingredient
-             list from the label, in order, and ReacTrack does the rest.`}
+          : `Barcode ${barcode} isn't in Open Food Facts yet. Type the product name and ${isNative
+            ? 'take a photo of the ingredient list or copy it'
+            : 'copy the ingredient list'} from the label, in order, and ReacTrack does the rest.`}
       </div>
       <div className="card">
         <label className="field">Product name
           <input value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Store-brand granola" />
         </label>
-        <label className="field">Ingredients, copied from the label in order
-          <textarea rows={5} value={text} onChange={e => setText(e.target.value)}
-            placeholder="whole grain oats, sugar, canola oil, honey, salt, natural flavor" />
-        </label>
+        <IngredientsField text={text} setText={setText} />
         <div className="row">
           <button className="secondary" onClick={onCancel}>Cancel</button>
           <button className="primary" disabled={!text.trim()} onClick={async () => {
@@ -346,6 +356,71 @@ function ManualEntry({ barcode, netError, onCancel, onSaved }: {
             onSaved(p);
           }}>Save product</button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The ingredient list box, with a button (in the app) that fills it from a
+ * photo of the label. The person checks the text before saving it.
+ */
+function IngredientsField({ text, setText }: { text: string; setText: (s: string) => void }) {
+  const [reading, setReading] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const read = async () => {
+    setReading(true); setNote(null);
+    try {
+      const { readLabelPhoto } = await import('../lib/labelOcr');
+      const r = await readLabelPhoto();
+      if (!r) return;
+      if (!r.text) { setNote("Couldn't read any text. Try again with the label flat, close up and in good light."); return; }
+      setText(r.text);
+      setNote(r.found
+        ? 'Check it against the label and fix any misread words before saving.'
+        : "Couldn't find the word \"Ingredients\", so this is all the text in the photo. Keep only the ingredient list.");
+    } catch (e) {
+      setNote(`Couldn't read the label: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setReading(false);
+    }
+  };
+  return <>
+    {isNative && (
+      <button className="tonal" style={{ marginBottom: 12 }} disabled={reading} onClick={read}>
+        {reading ? 'Reading the label…' : text ? 'Take another photo' : 'Take a photo of the ingredient list'}
+      </button>
+    )}
+    {note && <div className="notice">{note}</div>}
+    <label className="field">Ingredients, {isNative ? 'from the photo or ' : ''}copied from the label in order
+      <textarea rows={5} value={text} onChange={e => setText(e.target.value)}
+        placeholder="whole grain oats, sugar, canola oil, honey, salt, natural flavor" />
+    </label>
+  </>;
+}
+
+/** Offered when Open Food Facts knows the product but has no ingredient list for it. */
+function AddLabelCard({ onSave }: { onSave: (text: string) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  if (!open) {
+    return (
+      <div className="card">
+        <h3>No ingredient list for this product</h3>
+        <div className="muted">
+          Add it from the label and ReacTrack can check it against your allergies and your logs.
+        </div>
+        <button className="tonal" style={{ marginTop: 12 }} onClick={() => setOpen(true)}>Add the ingredient list</button>
+      </div>
+    );
+  }
+  return (
+    <div className="card">
+      <h3>Add the ingredient list</h3>
+      <IngredientsField text={text} setText={setText} />
+      <div className="row">
+        <button className="secondary" onClick={() => { setOpen(false); setText(''); }}>Cancel</button>
+        <button className="primary" disabled={!text.trim()} onClick={() => onSave(text.trim())}>Save</button>
       </div>
     </div>
   );

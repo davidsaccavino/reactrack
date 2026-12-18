@@ -290,6 +290,23 @@ export function productFromManualEntry(barcode: string, name: string, ingredient
   };
 }
 
+/** Whether a product has an ingredient list (not just declared allergens). */
+export function hasIngredientList(p: Product): boolean {
+  return p.ingredients.some(i => !i.id.startsWith('allergen:')) || !!p.ingredientsText;
+}
+
+/**
+ * Add the ingredient list the person copied or photographed from the label to a
+ * product Open Food Facts has no list for. Its declared allergens are kept.
+ */
+export function withLabelText(p: Product, ingredientsText: string): Product {
+  return {
+    ...p, ingredientsText, ingredientTree: undefined,
+    ingredients: ingredientsFromText(ingredientsText, p.allergenTags),
+    source: 'manual', fetchedAt: Date.now(),
+  };
+}
+
 /** Re-derive a stored product's ingredient groups with the current mapping. */
 export function regroupProduct(p: Product): Product {
   if (p.ingredientTree?.length) return { ...p, ingredients: ingredientsFromOffNodes(p.ingredientTree, p.allergenTags) };

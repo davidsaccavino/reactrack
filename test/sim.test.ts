@@ -107,6 +107,16 @@ const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
   check('milk, 70% of symptoms logged, 70% check-ins, 60 days: found in ≥ 90%', r.found >= 0.9, pct(r.found));
 }
 {
+  // 40% of meals logged by picking ingredients: the main ones only, or all of them
+  for (const logQuick of ['main', 'all'] as const) {
+    const r = run({ ...BASE, trigger: 'milk', scanProb: 0.6, logQuick });
+    check(`milk, 40% of meals quick-logged (${logQuick}): found in ≥ 90%`, r.found >= 0.9, pct(r.found));
+    check(`milk, 40% of meals quick-logged (${logQuick}): users with another suspect ≤ 8%`, r.falseUser <= 0.08, pct(r.falseUser));
+  }
+  const r = run({ ...BASE, bgPerDay: 0.3, scanProb: 0.6, logQuick: 'main' });
+  check('no trigger, 40% quick-logged: users with any suspect < 5%', r.falseUser < 0.05, pct(r.falseUser));
+}
+{
   // a trace additive that always comes with other groups in this food catalog
   const r = run({ ...BASE, trigger: 'carrageenan', thresh: 0.05 });
   check('carrageenan (trace, co-occurring): found, alone or in a set, in ≥ 90%', r.found >= 0.9, pct(r.found));
@@ -114,6 +124,33 @@ const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 {
   const r = run({ ...BASE, trigger: 'gluten' });
   check('gluten, 30 days: found in ≥ 90%', r.found >= 0.9, pct(r.found));
+}
+
+// ---------- foods eaten in the same sitting, scanned separately ----------
+{
+  // a granola bar (oats, tree nuts) eaten with most yogurts, five minutes apart,
+  // used to pick up the yogurt's symptoms and come out as a second suspect
+  // (measured before the same-sitting rule: 27% at 30 days, 62% at 60 days)
+  const companion = { with: 2, add: 9, p: 0.8 };
+  for (const days of [30, 60]) {
+    let ready = 0, granola = 0, other = 0, suggested = 0;
+    for (let k = 1; k <= N; k++) {
+      const { eats, reactions, checkins } = simulate(k * 7919, { ...BASE, trigger: 'milk', days, companion });
+      const m = trainModel(eats, reactions, checkins);
+      if (!m.ready) continue;
+      ready++;
+      const o = m.suspects.filter(x => !x.groups.includes('milk'));
+      if (o.length) other++;
+      if (o.some(x => x.groups.includes('oats') || x.groups.includes('tree_nut'))) granola++;
+      if (m.tests.some(t => t.kind === 'apart' && t.barcode === 'c9')) suggested++;
+    }
+    const d = Math.max(ready, 1);
+    check(`yogurt + granola, ${days} days: granola flagged ≤ 2%`, granola / d <= 0.02, pct(granola / d));
+    check(`yogurt + granola, ${days} days: users with another suspect ≤ 15%`, other / d <= 0.15, pct(other / d));
+    // at 30 days some users have eaten them together fewer than 3 times (measured 87.5% / 100%)
+    const want = days === 30 ? 0.8 : 0.9;
+    check(`yogurt + granola, ${days} days: "eat the granola bar apart" suggested ≥ ${want * 100}%`, suggested / d >= want, pct(suggested / d));
+  }
 }
 
 // ---------- sensitivities the user names in advance ----------

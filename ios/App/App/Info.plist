@@ -3,7 +3,11 @@
 <plist version="1.0">
 <dict>
 	<key>NSCameraUsageDescription</key>
-	<string>ReacTrack uses the camera to scan product barcodes.</string>
+	<string>ReacTrack uses the camera to scan product barcodes and to read ingredient lists from labels.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>ReacTrack doesn't read your photo library. iOS asks for this because the camera feature it uses can also pick photos.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>ReacTrack doesn't save to your photo library. iOS asks for this because the camera feature it uses can also save photos.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>

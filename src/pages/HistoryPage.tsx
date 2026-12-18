@@ -1,5 +1,5 @@
 import { db } from '../db';
-import { useEats, useReactions, fmtTime } from '../hooks';
+import { useEats, useReactions, fmtTime, eatDetail } from '../hooks';
 import { symptomDef } from '../types';
 import Icon, { PageHead } from '../components/Icon';
 
@@ -21,7 +21,7 @@ export default function HistoryPage() {
             <div className="timeline-icon"><Icon name="meal" size={20} /></div>
             <div className="timeline-body">
               <div>{it.e.productName}</div>
-              <div className="muted small">{fmtTime(it.t)} · {it.e.unscanned ? 'not scanned' : `${Math.round(it.e.portionGrams)} g`}</div>
+              <div className="muted small">{fmtTime(it.t)} · {eatDetail(it.e)}</div>
             </div>
             <button className="timeline-del" aria-label="Delete" onClick={() => db.eats.delete(it.e.id!)}><Icon name="close" size={20} /></button>
           </div>

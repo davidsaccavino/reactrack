@@ -1,9 +1,13 @@
-import type { ReactNode } from 'react';
-import type { ModelState, Suspect, GroupCheck, ClassCounts, SymptomClass } from '../types';
+import { useState, type ReactNode } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import type { ModelState, Suspect, GroupCheck, ClassCounts, SymptomClass, TestSuggestion } from '../types';
 import { CLASS_LABEL } from '../types';
-import { fmtGrams } from '../hooks';
+import { db } from '../db';
+import { fmtGrams, useCheckins, useEats, useReactions } from '../hooks';
+import { isNative } from '../lib/platform';
+import { buildDoctorReport } from '../lib/doctorReport';
 import { rateRatio, wilson, fmtTimes, pct, strengthOf, STRENGTH_LABEL, type Range } from '../lib/stats';
-import { allergyName, groupName, type KnownAllergy } from '../lib/allergies';
+import { allergyName, checkProductAllergies, groupName, type KnownAllergy } from '../lib/allergies';
 import { GROUP_LABEL } from '../lib/triggers';
 import { PageHead } from '../components/Icon';
 
@@ -39,6 +43,7 @@ export default function InsightsPage({ model, allergies, onEditAllergies }: {
       {model.suspects.length > 0 && <>
         <h2>Foods linked to your symptoms</h2>
         {model.suspects.map((s, i) => <LinkCard key={i} s={s} nShuffles={model.nPermutations} />)}
+        <TestSuggestions tests={model.tests ?? []} diagnosed={diagnosed} />
       </>}
 
       {(allergies ?? []).length > 0 && <>
@@ -60,6 +65,8 @@ export default function InsightsPage({ model, allergies, onEditAllergies }: {
         )}
         <button className="text" onClick={onEditAllergies}>Edit your list</button>
       </>}
+
+      <DoctorReportCard model={model} allergies={allergies ?? []} />
 
       <h2>Your logs</h2>
       <div className="card tight">
@@ -241,10 +248,11 @@ function CheckCard({ allergy, check, model }: { allergy: KnownAllergy; check?: G
     body = <>
       <div>{lead}</div>
       <RateBars name={short} k={best.nExposedFollowed} n={best.nExposed} baseK={best.nOtherFollowed} baseN={best.nOther} />
-      {best.leftOut && (
+      {best.adjustedFor && (
         <div className="muted small">
-          Meals with {best.leftOut.map(lower).join(' or ')} are left out of this comparison, because
-          {best.leftOut.length === 1 ? ' it already goes' : ' they already go'} with your {sym(best.symptomClass)}.
+          {best.adjustedFor.map(lower).join(' and ')} {best.adjustedFor.length === 1 ? 'already goes' : 'already go'} with
+          your {sym(best.symptomClass)}, so meals with and without {best.adjustedFor.length === 1 ? 'it' : 'them'} are
+          compared separately.
         </div>
       )}
       {check.verdict === 'unlikely' && check.classes.length > 1 && (
@@ -263,4 +271,117 @@ function CheckCard({ allergy, check, model }: { allergy: KnownAllergy; check?: G
       {elsewhere}
     </div>
   );
+}
+
+/**
+ * Ways to tell apart foods the logs can't separate. An "apart" suggestion is a
+ * food that is nearly always eaten at the same sitting as a suspect: eating it
+ * without the suspect shows whether it plays a part. It's only shown when the
+ * food's label is free of every diagnosed allergy (and the engine already
+ * checked it has no suspect group). An "aliased" suggestion (two groups that
+ * always come together) means eating one of the suspects, so it's left out
+ * when either is diagnosed or a symptom of that kind was logged as severe.
+ */
+function TestSuggestions({ tests, diagnosed }: { tests: TestSuggestion[]; diagnosed: KnownAllergy[] }) {
+  const safeBarcodes = useLiveQuery(async () => {
+    const ok = new Set<string>();
+    for (const t of tests) {
+      if (t.kind !== 'apart' || !t.barcode) continue;
+      const p = await db.products.get(t.barcode);
+      if (!p) continue;
+      const r = checkProductAllergies(p, 0, diagnosed);
+      if (r.hits.length === 0 && (diagnosed.length === 0 || r.level === 'green')) ok.add(t.barcode);
+    }
+    return ok;
+  }, [tests, diagnosed.map(a => `${a.group}:${a.text}`).join('|')]);
+  const diagnosedGroups = new Set(diagnosed.map(a => a.group).filter(Boolean));
+  const shown = tests.filter(t => t.kind === 'apart'
+    ? !!t.barcode && !!safeBarcodes?.has(t.barcode)
+    : !t.severe && !t.suspectGroups.some(g => diagnosedGroups.has(g)));
+  if (shown.length === 0) return null;
+  return <>
+    <h3 style={{ margin: '16px 0 8px' }}>Tests that would make this clearer</h3>
+    {shown.map((t, i) => <TestCard key={i} t={t} />)}
+  </>;
+}
+
+function TestCard({ t }: { t: TestSuggestion }) {
+  const suspect = t.suspectLabels.map(lower).join(' + ');
+  const sym = CLASS_LABEL[t.symptomClass];
+  if (t.kind === 'apart') {
+    const food = t.foodName ?? 'this food';
+    const withText = t.withFoods?.length ? t.withFoods.join(' or ') : `food with ${suspect}`;
+    return (
+      <div className="card">
+        <div className="link-head">
+          <div className="link-title">Try {food} without {withText}</div>
+          <span className="badge accent">Test</span>
+        </div>
+        <div>
+          You had {food} at the same meal as {suspect} {t.nTogether} time{t.nTogether === 1 ? '' : 's'}
+          {t.nApart ? `, and without it only ${t.nApart}` : ', and never without it'}. ReacTrack counts your {sym} toward{' '}
+          {suspect}, but it can't fully rule out {food}. Eat it a few times this week at meals with no {suspect}{' '}
+          and log as usual. If no {sym} follow, that points away from {food}.
+        </div>
+      </div>
+    );
+  }
+  const [a, b] = t.suspectLabels.map(lower);
+  return (
+    <div className="card">
+      <div className="link-head">
+        <div className="link-title">Find out which: {t.suspectLabels.join(' or ')}</div>
+        <span className="badge accent">Test</span>
+      </div>
+      <div>
+        You've almost always eaten {a} and {b} together, so your logs can't tell which one goes with your {sym}.
+        If neither has given you a serious reaction, have a meal with {a} but no {b}, then a few days later one with{' '}
+        {b} but no {a}, and log both. A doctor or dietitian can help plan this.
+      </div>
+    </div>
+  );
+}
+
+/** One-page PDF of suspects, ranges and a symptom timeline, made on the device. */
+function DoctorReportCard({ model, allergies }: { model: ModelState; allergies: KnownAllergy[] }) {
+  const eats = useEats();
+  const reactions = useReactions();
+  const checkins = useCheckins();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  if (model.nEats === 0 && model.nReactions === 0) return null;
+  const make = async () => {
+    if (!eats || !reactions || !checkins) return;
+    setBusy(true); setMsg(null);
+    try {
+      const bytes = buildDoctorReport({ model, eats, reactions, checkins, allergies });
+      const fileName = `reactrack-report-${new Date().toISOString().slice(0, 10)}.pdf`;
+      if (isNative) {
+        const { shareBinary } = await import('../lib/nativeStore');
+        await shareBinary(fileName, bytes, 'ReacTrack report');
+      } else {
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+        const a = document.createElement('a');
+        a.href = url; a.download = fileName; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      }
+    } catch (e) {
+      setMsg(`Report not made: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <>
+    <h2>For your doctor</h2>
+    <div className="card">
+      <div className="muted">
+        A one-page PDF with the foods your logs link to symptoms, their likely ranges, your allergy list and a
+        timeline of your symptoms. It's made on this {isNative ? 'phone' : 'device'}; nothing is uploaded.
+      </div>
+      <button className="tonal" style={{ marginTop: 12 }} disabled={busy || !eats || !reactions || !checkins} onClick={make}>
+        {busy ? 'Making the report…' : isNative ? 'Make and share the report' : 'Download the report'}
+      </button>
+      {msg && <div className="notice" style={{ marginTop: 10 }}>{msg}</div>}
+    </div>
+  </>;
 }

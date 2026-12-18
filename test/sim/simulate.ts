@@ -38,6 +38,8 @@ export const CATALOG: Record<string, number>[] = [
   { milk: 60, fructose: 15, gums: 0.4, carrageenan: 0.1, cocoa: 3 },            // ice cream
 ];
 
+const ALL_GROUPS = [...new Set(CATALOG.flatMap(m => Object.keys(m)))];
+
 export interface Scenario {
   trigger?: string;          // group that causes reactions
   thresh: number;            // grams of the trigger needed to react
@@ -48,10 +50,17 @@ export interface Scenario {
   illnessPerDay?: number;    // chance a 2-4 day stretch of daily symptoms starts (stomach bug etc.)
   mealsPerDay: number;
   scanProb: number;          // share of meals scanned; the rest are unscanned (or not logged)
-  logUnscanned: boolean;     // unscanned meals logged with the quick entry
+  logUnscanned: boolean;     // unscanned meals logged with the "didn't scan" entry
+  // ...or with picked ingredients instead: 'all' lists every group (and says so),
+  // 'main' picks only the main ones (>= 5 g) and leaves the list open
+  logQuick?: 'all' | 'main';
   reactionLogProb: number;   // share of real reactions the user logs
   checkinProb: number;       // share of days with an end-of-day check-in (0 = never uses it)
   days: number;
+  // A second food eaten in the same sitting as another, logged as its own
+  // scan (e.g. a granola bar with yogurt): when catalog item `with` is eaten,
+  // item `add` is eaten too with chance `p`. `add` is otherwise never eaten.
+  companion?: { with: number; add: number; p: number };
 }
 
 export const BASE: Scenario = {
@@ -69,14 +78,28 @@ export function simulate(seed: number, s: Scenario) {
     const dayStart = t0 + d * DAY;
     const dayReactions: ReactionEvent[] = [];
     for (const h of slots) {
-      const meal = CATALOG[Math.floor(r() * CATALOG.length)];
+      let mi = Math.floor(r() * CATALOG.length);
+      while (s.companion && mi === s.companion.add) mi = Math.floor(r() * CATALOG.length);
+      const items = [mi];
+      if (s.companion && mi === s.companion.with && r() < s.companion.p) items.push(s.companion.add);
       const ts = dayStart + (h + (r() - 0.5)) * HOUR;
-      if (r() < s.scanProb) {
-        eats.push({ barcode: 'x', productName: 'm', timestamp: ts, portionGrams: 100, exposures: meal });
-      } else if (s.logUnscanned) {
-        eats.push({ barcode: '', productName: 'Unscanned meal', timestamp: ts, portionGrams: 0, exposures: {}, unscanned: true });
-      }
-      if (s.trigger && (meal[s.trigger] ?? 0) >= s.thresh && r() < s.pTrig) {
+      let triggered = false;
+      items.forEach((ci, k) => {
+        const meal = CATALOG[ci];
+        const t = ts + k * 5 * 60_000;
+        if (r() < s.scanProb) {
+          eats.push({ barcode: `c${ci}`, productName: `item ${ci}`, timestamp: t, portionGrams: 100, exposures: meal });
+        } else if (s.logQuick) {
+          const picked = Object.keys(meal).filter(g => s.logQuick === 'all' || meal[g] >= 5);
+          eats.push({ barcode: 'quick', productName: 'Home cooking', timestamp: t, portionGrams: 0,
+            exposures: Object.fromEntries(picked.map(g => [g, 1])), quick: true,
+            ...(s.logQuick === 'all' ? { absent: ALL_GROUPS.filter(g => !picked.includes(g)) } : {}) });
+        } else if (s.logUnscanned) {
+          eats.push({ barcode: '', productName: 'Unscanned meal', timestamp: t, portionGrams: 0, exposures: {}, unscanned: true });
+        }
+        if (s.trigger && (meal[s.trigger] ?? 0) >= s.thresh) triggered = true;
+      });
+      if (triggered && r() < s.pTrig) {
         dayReactions.push({ timestamp: ts + (1 + r() * 5) * HOUR, symptom: s.reactSym, severity: 2 });
       }
     }
