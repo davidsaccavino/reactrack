@@ -4,7 +4,9 @@ import { db, ensureMappingCurrent, setMeta } from './db';
 import ScanPage from './pages/ScanPage';
 import { DataPage, DaysPage, HOME_PAGE, HomePage, PAGES, PAGE_OF, ResultsPage } from './pages/Home';
 import { MealSheet, SymptomSheet } from './pages/LogSheets';
-import { useModel, useAllergySetupDone, useKnownAllergies, useCheckins } from './hooks';
+import { useModel, useAllergySetupDone, useKnownAllergies, useCheckins, useNutrition } from './hooks';
+import { NutritionSetup } from './pages/NutritionCards';
+import { shouldAskNutrition } from './lib/nutrition';
 import Icon from './components/Icon';
 import Sheet, { useSheetState } from './components/Sheet';
 import { openTopic } from './components/Topic';
@@ -33,6 +35,9 @@ export default function App() {
   const model = useModel();
   const setupDone = useAllergySetupDone();
   const allergies = useKnownAllergies();
+  const nutrition = useNutrition();
+  // Any logs at all: an install from before nutrition tracking, which stays off.
+  const hasLogs = useLiveQuery(async () => (await db.eats.count()) + (await db.reactions.count()) + (await db.checkins.count()) > 0, []);
   const { sheet, open, close, closing } = useSheetState<SheetKey>();
   const [page, setPage] = useState(HOME_PAGE);
   useGlassMode();
@@ -78,6 +83,18 @@ export default function App() {
     );
   }
 
+  // First launch on a new install only: track calories too? One question.
+  if (setupDone && nutrition && hasLogs !== undefined && shouldAskNutrition(nutrition, hasLogs)) {
+    return (
+      <>
+        <Aurora />
+        <main className="app-main" style={{ paddingTop: 'calc(16px + env(safe-area-inset-top))', paddingBottom: 0 }}>
+          <NutritionSetup />
+        </main>
+      </>
+    );
+  }
+
   const go = (k: SheetKey) => { haptic(); open(k); };
   const pick = (i: number) => { if (i !== page) haptic(); setPage(i); };
   // A tile or a nudge: swipe to the topic's page, then open the topic there.
@@ -118,7 +135,7 @@ export default function App() {
         <Sheet key={sheet} title={TITLES[sheet]} onClose={close} closing={closing}>
           {sheet === 'scan' && <ScanPage model={model} allergies={allergies} />}
           {sheet === 'symptom' && <SymptomSheet onDone={close} />}
-          {sheet === 'meal' && <MealSheet onDone={close} onScan={() => open('scan')} />}
+          {sheet === 'meal' && <MealSheet onDone={close} onScan={() => open('scan')} nutrition={!!nutrition?.enabled} />}
           {sheet === 'allergies' && allergies && <AllergySetup initial={allergies} onDone={close} />}
         </Sheet>
       )}

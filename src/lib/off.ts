@@ -166,6 +166,8 @@ export async function lookupProduct(barcode: string): Promise<Product | null> {
       fiber100g: n.fiber_100g,
       protein100g: n.proteins_100g,
       salt100g: n.salt_100g,
+      polyols100g: n.polyols_100g,
+      alcohol100g: n.alcohol_100g,
     },
     fetchedAt: Date.now(),
     source: 'off',
