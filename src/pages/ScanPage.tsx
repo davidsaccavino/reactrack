@@ -9,8 +9,9 @@ import { fmtGrams, toLocalInput, fromLocalInput } from '../hooks';
 import type { Product, ModelState, RiskAssessment } from '../types';
 import { checkProductAllergies, type KnownAllergy } from '../lib/allergies';
 import { scanSummary, type ScanSummary } from '../lib/scanSummary';
-import Icon from '../components/Icon';
+import Icon, { TONE_ICON, ToneBadge } from '../components/Icon';
 import { celebrate, haptic } from '../lib/feel';
+import { undoAdd } from '../lib/checkin';
 
 type Phase =
   | { kind: 'scanning' }
@@ -169,7 +170,7 @@ function ProductResult({ product, model, allergies, justLogged, onLogged, onResc
 
   const logEat = async () => {
     const t = fromLocalInput(when);
-    await db.eats.add({
+    const id = await db.eats.add({
       barcode: product.barcode,
       productName: product.name,
       timestamp: Number.isFinite(t) ? Math.min(t, Date.now()) : Date.now(),
@@ -177,7 +178,7 @@ function ProductResult({ product, model, allergies, justLogged, onLogged, onResc
       exposures: exposuresForPortion(product, portion),
     });
     await noteUserWrite();
-    celebrate(ateBtn.current, `Logged ${product.name}`);
+    celebrate(ateBtn.current, `Logged ${product.name}`, undoAdd('eats', id));
     onLogged();
   };
 
@@ -240,7 +241,7 @@ function ProductResult({ product, model, allergies, justLogged, onLogged, onResc
 }
 
 function ScanBanner({ summary }: { summary: ScanSummary }) {
-  const icon = summary.level === 'green' ? 'check' : summary.level === 'gray' ? 'help' : 'alert';
+  const icon = TONE_ICON[summary.level];
   return (
     <div className={`banner ${summary.level} pop`} role="status">
       <span className="banner-icon"><Icon name={icon} /></span>
@@ -279,9 +280,9 @@ function RiskCard({ risk }: { risk: RiskAssessment }) {
     <div className="card">
       <div className="link-head">
         <h3 style={{ margin: 0 }}>From your logs</h3>
-        <span className={`badge ${tone}`}>
+        <ToneBadge tone={tone}>
           {risk.verdict === 'high' ? 'Linked to your symptoms' : risk.verdict === 'caution' ? 'Worth a look' : 'No links found'}
-        </span>
+        </ToneBadge>
       </div>
       <div style={{ fontWeight: 600 }}>{risk.headline}</div>
       {risk.detail && <div className="muted small" style={{ marginTop: 4 }}>{risk.detail}</div>}

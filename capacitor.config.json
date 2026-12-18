@@ -8,7 +8,7 @@
   "plugins": {
     "LocalNotifications": {
       "smallIcon": "ic_stat_reactrack",
-      "iconColor": "#4da3ff"
+      "iconColor": "#8d7dff"
     },
     "SystemBars": {
       "style": "DARK",

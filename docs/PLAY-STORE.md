@@ -1,0 +1,95 @@
+# Getting ReacTrack onto Google Play
+
+What's done in the code, and what only you can do. Tick items off as you go.
+
+## Done in the repo
+
+- App icon (adaptive, with a themed monochrome layer), web icons, iOS icon and
+  launch screen, all in the app's indigo palette.
+- Privacy policy: [docs/PRIVACY.md](PRIVACY.md). Since the repo is public, its
+  GitHub link works as the policy URL. A GitHub Pages copy looks tidier.
+
+## Yours to do
+
+1. **Open Food Facts contact.** Put a real email address or web page in
+   `OFF_CONTACT` in `src/lib/appInfo.ts`, and the same contact at the end of
+   `docs/PRIVACY.md`. Open Food Facts asks every app to send one and may block
+   apps that don't.
+2. **Developer account.** A Google Play developer account costs a one-time
+   US$25. New personal accounts must run a closed test with at least 12 testers
+   for 14 days before they can publish to everyone.
+3. **Release signing key.** Make an upload key once and keep it safe (losing it
+   means asking Google to reset it):
+   ```bash
+   keytool -genkey -v -keystore reactrack-upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+   ```
+   Don't commit the `.jks` file or its passwords. Use Play App Signing.
+4. **Version.** Raise `versionCode` (must go up every upload) and
+   `versionName` in `android/app/build.gradle`, and `version` in
+   `package.json`.
+5. **Build the bundle.** `npm run build && npx cap sync android`, then in
+   Android Studio: Build > Generate Signed App Bundle, or
+   `cd android && ./gradlew bundleRelease` with signing set up.
+6. **Store listing.** Text below. Screenshots: at least 2 phone screenshots
+   (between 320 and 3840 px on each side, 16:9 or 9:16 works). Good ones: the
+   summary home, a scan result banner, the Results page, the symptom sheet.
+   Also a 512×512 icon (`public/icon-512.png`) and a 1024×500 feature graphic.
+7. **App content forms** in Play Console: privacy policy URL, ads (none), app
+   access (no sign-in), content rating questionnaire, target audience (18+ is
+   simplest), data safety (answers below), and the health apps declaration.
+
+## Listing text (draft)
+
+**Name:** ReacTrack
+
+**Short description (80 characters max):**
+Log meals and symptoms, find foods that bother you, check products as you shop.
+
+**Full description:**
+
+ReacTrack helps you spot which foods line up with how you feel.
+
+Log a meal or scan its barcode, note symptoms when they happen, and check in
+each day. ReacTrack compares the days you felt fine with the days you didn't
+and shows which ingredients keep turning up, with a plain-language range of how
+sure it is.
+
+- Scan a product to see its ingredients and a warning for anything on your
+  allergy list or linked to your symptoms, including "may contain" traces.
+- Read an ingredient list from a photo when there's no barcode.
+- See your patterns as charts that update as you log.
+- Get a daily reminder and log straight from the notification.
+- Make a report to take to your doctor.
+- Your logs stay on your phone. No account, no ads, no tracking.
+
+ReacTrack shows patterns in your own logs. It doesn't diagnose anything and
+isn't a substitute for medical advice.
+
+## Data safety form (suggested answers)
+
+Check each answer against the current form and Google's ML Kit data
+disclosure page before you submit.
+
+- **Does the app collect or share user data?** The app itself sends nothing
+  you log. Two things to declare carefully:
+  - Barcode lookups go to Open Food Facts with only the barcode and app
+    name. This is a lookup, not your data, and is usually not declared.
+  - Google ML Kit may send device and performance information to Google.
+    Google's ML Kit data disclosure page lists what to declare for it.
+- **Is data encrypted in transit?** Yes (HTTPS).
+- **Can users request deletion?** Yes: uninstall, or Delete all data in the app.
+- **Health and fitness data:** stays on the device, so it is not "collected"
+  in Google's sense (collected means sent off the device).
+
+## Health apps declaration
+
+Play asks health apps to say what they do. ReacTrack is a symptom and food
+diary that shows patterns; it does not diagnose or treat. The doctor report
+names conditions worth asking about, so keep the "doesn't diagnose" wording in
+the listing and the app. Naming conditions could make the app a medical device
+under US FDA rules, so that's worth a look before a wide release.
+
+## iOS (later)
+
+Needs a Mac with Xcode and an Apple Developer account (US$99 a year). The icon
+and launch screen are already in `ios/`.

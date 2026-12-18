@@ -6,7 +6,7 @@ import { CLASS_LABEL, CLASS_OF, symptomDef } from '../types';
 import { allergyName, type KnownAllergy } from './allergies';
 import { dayKey } from './inference';
 import { fmtGrams } from './format';
-import { fmtTimes, pct, rateRatio, strengthOf, STRENGTH_LABEL, wilson } from './stats';
+import { fmtTimes, pct, rankLinks, rateRatio, strengthOf, STRENGTH_LABEL, wilson } from './stats';
 import { PdfPage, buildPdf, fitText, wrapText } from './pdf';
 import { NOT_IN_LOGS, gutInputs, patternsToDiscuss, type GutInputs, type Pattern } from './patterns';
 
@@ -102,7 +102,7 @@ export function buildDoctorReport(input: ReportInput): Uint8Array<ArrayBuffer> {
   } else if (!model.suspects.length) {
     para(`No food stands out beyond chance across ${model.nAnalysed} scanned meals.`);
   } else {
-    for (const s of model.suspects) {
+    for (const s of rankLinks(model.suspects)) {
       const ratio = rateRatio(s.nExposedFollowed, s.nExposed, s.nOtherFollowed, s.nOther);
       const a = wilson(s.nExposedFollowed, s.nExposed), b = wilson(s.nOtherFollowed, s.nOther);
       const sym = CLASS_LABEL[s.symptomClass];
@@ -262,7 +262,7 @@ function timelineRows(nDays: number, reactions: ReactionEvent[], now: number, mo
   const start = startOfDay(now) - (nDays - 1) * DAY;
   const classes = (['gi', 'skin', 'neuro', 'other'] as SymptomClass[])
     .filter(c => reactions.some(r => r.timestamp >= start && CLASS_OF[r.symptom] === c));
-  return { start, classes, suspects: model.suspects.slice(0, 2) };
+  return { start, classes, suspects: rankLinks(model.suspects).slice(0, 2) };
 }
 function timelineHeight(nDays: number, reactions: ReactionEvent[], now: number, model: ModelState) {
   const { classes, suspects } = timelineRows(nDays, reactions, now, model);

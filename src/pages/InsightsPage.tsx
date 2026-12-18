@@ -6,11 +6,11 @@ import { db } from '../db';
 import { fmtGrams, useCheckins, useEats, useReactions } from '../hooks';
 import { isNative } from '../lib/platform';
 import { buildDoctorReport } from '../lib/doctorReport';
-import { rateRatio, strengthOf, STRENGTH_LABEL } from '../lib/stats';
+import { rankLinks, rateRatio, strengthOf, STRENGTH_LEVEL, STRENGTH_MEANS, STRENGTH_WORD } from '../lib/stats';
 import { allergyName, checkProductAllergies, groupName, type KnownAllergy } from '../lib/allergies';
 import { GROUP_LABEL } from '../lib/triggers';
-import Icon, { type IconName } from '../components/Icon';
-import { CompareDots, Pips, Rings, TimesStrip, type RingPart } from '../components/viz';
+import Icon, { ToneBadge, type IconName, type Tone } from '../components/Icon';
+import { CompareDots, Rings, StrengthScale, TimesStrip, type RingPart } from '../components/viz';
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** "Milk / dairy" -> "milk / dairy" for use mid-sentence (keeps acronyms). */
@@ -48,7 +48,7 @@ export default function ResultsSection({ model, allergies }: { model?: ModelStat
 
       {model.suspects.length > 0 && <>
         <h2>Linked to your symptoms</h2>
-        {model.suspects.map((s, i) => <LinkCard key={`${s.groups.join('+')}-${s.symptomClass}`} s={s} nShuffles={model.nPermutations} delay={i * 80} />)}
+        {rankLinks(model.suspects).map((s, i) => <LinkCard key={`${s.groups.join('+')}-${s.symptomClass}`} s={s} nShuffles={model.nPermutations} delay={i * 80} />)}
         <TestSuggestions tests={model.tests ?? []} diagnosed={diagnosed} />
       </>}
 
@@ -83,7 +83,7 @@ export function AllergiesSection({ model, allergies, onEdit }: {
           <div className="card-head">
             <span className="card-icon" style={{ background: 'var(--red-bg)', color: 'var(--on-red-bg)' }}><Icon name="shield" size={20} /></span>
             <h3>Diagnosed</h3>
-            <span className="badge red">Always flagged</span>
+            <ToneBadge tone="red">Always flagged</ToneBadge>
           </div>
           <div className="chips" style={{ marginBottom: 6 }}>
             {diagnosed.map(a => <span key={a.id} className="badge red">{allergyName(a)}</span>)}
@@ -131,8 +131,6 @@ function servingNote(s: Suspect): string | null {
   return parts.length ? `"Larger servings" means more than you usually have: ${parts.join('; ')}. Half your servings are at least that much.` : null;
 }
 
-const STRENGTH_LEVEL = { possible: 1, likely: 2, strong: 3 } as const;
-
 function LinkCard({ s, nShuffles, delay }: { s: Suspect; nShuffles: number; delay: number }) {
   const name = suspectName(s);
   const ratio = rateRatio(s.nExposedFollowed, s.nExposed, s.nOtherFollowed, s.nOther);
@@ -146,10 +144,7 @@ function LinkCard({ s, nShuffles, delay }: { s: Suspect; nShuffles: number; dela
           <div className="link-title">{name}</div>
           <div className="muted small">{cap(sym)} after eating it</div>
         </div>
-        <div style={{ textAlign: 'right' }}>
-          <Pips level={STRENGTH_LEVEL[strength]} label={STRENGTH_LABEL[strength]} />
-          <div className="muted" style={{ fontSize: '0.72rem', fontWeight: 650 }}>{STRENGTH_LABEL[strength]}</div>
-        </div>
+        <StrengthScale level={STRENGTH_LEVEL[strength]} word={STRENGTH_WORD[strength]} />
       </div>
       <TimesStrip ratio={ratio} />
       <div style={{ height: 12 }} />
@@ -179,6 +174,10 @@ function LinkCard({ s, nShuffles, delay }: { s: Suspect; nShuffles: number; dela
             in at least 19 out of 20 of those. Because it's the strongest of many foods, its real size is more
             likely near the low end of the range.
           </p>
+          <p>
+            Link strength {STRENGTH_WORD[strength]} means {STRENGTH_MEANS[strength]}. Weak, Medium and Strong all
+            passed the chance check above; the strength says how big the difference is.
+          </p>
           {servingNote(s) && <p>{servingNote(s)}</p>}
           <p>
             "Linked" doesn't mean it causes your symptoms. To test it, leave it out for two weeks and see whether
@@ -190,7 +189,7 @@ function LinkCard({ s, nShuffles, delay }: { s: Suspect; nShuffles: number; dela
   );
 }
 
-const VERDICT_BADGE: Record<GroupCheck['verdict'], [string, string]> = {
+const VERDICT_BADGE: Record<GroupCheck['verdict'], [Tone, string]> = {
   supported: ['amber', 'Your logs support this'],
   unlikely: ['green', 'No sign in your logs'],
   unclear: ['gray', 'Not clear yet'],
@@ -269,7 +268,7 @@ function CheckCard({ allergy, check, model }: { allergy: KnownAllergy; check?: G
     <div className="card appear">
       <div className="link-head">
         <div className="link-title">{title}</div>
-        <span className={`badge ${tone}`}>{badge}</span>
+        <ToneBadge tone={tone}>{badge}</ToneBadge>
       </div>
       {body}
       {elsewhere}

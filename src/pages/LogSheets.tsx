@@ -5,6 +5,7 @@ import { useEats, useKnownAllergies, fmtTime, toLocalInput, fromLocalInput, eatD
 import { COMMON_ALLERGIES, COMMON_SENSITIVITIES, groupName } from '../lib/allergies';
 import { exposuresForPortion } from '../lib/off';
 import { celebrate, haptic } from '../lib/feel';
+import { undoAdd } from '../lib/checkin';
 import Icon from '../components/Icon';
 import { CLASS_ICON } from './InsightsPage';
 
@@ -55,12 +56,12 @@ export function SymptomSheet({ onDone }: { onDone: () => void }) {
 
   const save = async () => {
     if (!symptom || done) return;
-    await db.reactions.add({
+    const id = await db.reactions.add({
       timestamp: whenToTime(when), symptom, severity, notes: notes.trim() || undefined,
     });
     await noteUserWrite();
     setDone(true);
-    celebrate(btn.current, 'Symptom logged. ReacTrack links it to what you ate before.');
+    celebrate(btn.current, 'Symptom logged', undoAdd('reactions', id));
     setTimeout(onDone, 750);
   };
 
@@ -145,7 +146,7 @@ export function MealSheet({ onDone, onScan }: { onDone: () => void; onScan: () =
     if (!e) return;
     const t = whenToTime(when);
     const product = await db.products.get(e.barcode);
-    await db.eats.add({
+    const id = await db.eats.add({
       barcode: e.barcode, productName: e.productName, timestamp: t,
       portionGrams: e.portionGrams, unscanned: e.unscanned || undefined,
       quick: e.quick || undefined, absent: e.absent,
@@ -153,7 +154,10 @@ export function MealSheet({ onDone, onScan }: { onDone: () => void; onScan: () =
     });
     await noteUserWrite();
     setLogged(s => new Set(s).add(eatId));
-    celebrate(el, `Logged ${e.productName} at ${fmtTime(t)}`);
+    celebrate(el, `Logged ${e.productName} at ${fmtTime(t)}`, async () => {
+      await undoAdd('eats', id)();
+      setLogged(s => { const n = new Set(s); n.delete(eatId); return n; });
+    });
   };
 
   // With nothing ticked, a meal's ingredients are unknown: it never counts as
@@ -164,20 +168,21 @@ export function MealSheet({ onDone, onScan }: { onDone: () => void; onScan: () =
   const logMeal = async () => {
     const t = whenToTime(when);
     const name = mealNote.trim() || (place === 'out' ? 'Meal out' : 'Home-cooked meal');
+    let id: number | undefined;
     if (picked.length) {
-      await db.eats.add({
+      id = await db.eats.add({
         barcode: 'quick', productName: name, timestamp: t, portionGrams: 0,
         exposures: Object.fromEntries(picked.map(g => [g, 1])), quick: true,
         absent: listedAll ? chipGroups.filter(g => !picked.includes(g)) : undefined,
       });
     } else {
-      await db.eats.add({
+      id = await db.eats.add({
         barcode: 'unscanned', productName: name,
         timestamp: t, portionGrams: 0, exposures: {}, unscanned: true,
       });
     }
     await noteUserWrite();
-    celebrate(btn.current, `Logged ${name} at ${fmtTime(t)}`);
+    celebrate(btn.current, `Logged ${name} at ${fmtTime(t)}`, undoAdd('eats', id));
     setMealNote(''); setPicked([]); setListedAll(false);
     setTimeout(onDone, 750);
   };

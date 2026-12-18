@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, noteUserWrite } from '../db';
+import { db } from '../db';
 import type { ModelState } from '../types';
 import { CLASS_LABEL } from '../types';
 import { useCheckins, useEats, useReactions } from '../hooks';
 import type { KnownAllergy } from '../lib/allergies';
 import { checkinStreak, localDay, weekGrid } from '../lib/vizData';
 import { celebrate } from '../lib/feel';
-import { fmtTimes, rateRatio } from '../lib/stats';
+import { checkInDay } from '../lib/checkin';
+import { fmtTimes, rankLinks, rateRatio } from '../lib/stats';
 import Icon, { type IconName } from '../components/Icon';
 import { DayClock, FoodBubbles, WeekStrip } from '../components/viz';
 import Topic from '../components/Topic';
@@ -17,6 +18,7 @@ import { AboutCard, BackupCard, LookCard, ReminderCard } from './AppCards';
 import { isNative } from '../lib/platform';
 import { DEFAULT_REMINDER, parseReminder } from '../lib/reminderSchedule';
 import { GLASS_KEY, parseGlassMode, type GlassMode } from '../lib/glass';
+import { AUTO_BACKUP_KEY, lastBackupAt, parseAutoBackup } from '../lib/autoBackupPlan';
 
 const DAY = 86400_000;
 
@@ -51,10 +53,13 @@ function useData(model?: ModelState, allergies?: KnownAllergy[]) {
   const reactions = useReactions();
   const checkins = useCheckins();
   const meta = useLiveQuery(async () => {
-    const [exp, rem, glass] = await Promise.all([
-      db.meta.get('lastExportAt'), db.meta.get('checkinReminder'), db.meta.get(GLASS_KEY)]);
+    const [exp, rem, glass, auto] = await Promise.all([
+      db.meta.get('lastExportAt'), db.meta.get('checkinReminder'), db.meta.get(GLASS_KEY), db.meta.get(AUTO_BACKUP_KEY)]);
+    const autoState = parseAutoBackup(auto?.value, isNative);
     return {
-      lastExport: exp?.value as number | undefined,
+      // the newest of an export and an automatic backup
+      lastExport: lastBackupAt(exp?.value as number | undefined, autoState),
+      autoBackup: isNative && autoState.enabled,
       reminder: rem === undefined ? DEFAULT_REMINDER : parseReminder(rem.value),
       glass: parseGlassMode(glass?.value),
     };
@@ -106,15 +111,15 @@ export function HomePage({ model, allergies, banner, onJump, onLogSymptom, onLog
 }) {
   const d = useData(model, allergies);
   if (!d) return null;
-  // the link with the biggest "times as often"
-  const ranked = (model?.suspects ?? []).map(s => ({ s, r: rateRatio(s.nExposedFollowed, s.nExposed, s.nOtherFollowed, s.nOther) }))
-    .sort((a, b) => (Number.isFinite(b.r.est) ? b.r.est : 0) - (Number.isFinite(a.r.est) ? a.r.est : 0));
+  // the strongest link, in the same order as Results
+  const ranked = rankLinks(model?.suspects ?? []).map(s => ({ s, r: rateRatio(s.nExposedFollowed, s.nExposed, s.nOtherFollowed, s.nOther) }));
   const top = ranked[0]?.s;
   const topRatio = ranked[0]?.r;
   const r = model?.readiness;
   const learnPct = r ? Math.round(100 * (Math.min(1, r.days / r.daysNeeded) + Math.min(1, r.analysedMeals / r.mealsNeeded)
     + Math.min(1, r.reactions / r.reactionsNeeded)) / 3) : 0;
   const backupStale = !d.meta.lastExport || d.now - d.meta.lastExport > 14 * DAY;
+  const backupLate = backupStale && d.eats.length + d.reactions.length >= 10;
 
   return (
     <div className="feed">
@@ -151,8 +156,9 @@ export function HomePage({ model, allergies, banner, onJump, onLogSymptom, onLog
         <Tile icon="history" label="Logs" value={String(d.eats.length + d.reactions.length)}
           sub={`${d.eats.length} meals · ${d.reactions.length} symptoms`} onClick={() => onJump('logs')} />
         <Tile icon="file" label="Doctor report" value={d.empty ? 'Later' : 'Ready'} sub="PDF to share" onClick={() => onJump('report')} />
-        <Tile icon="save" tone={backupStale && d.eats.length + d.reactions.length >= 10 ? 'amber' : undefined} label="Backup"
-          value={d.meta.lastExport ? cap(shortDate(d.meta.lastExport, d.now)) : 'Never'} sub="last backup" onClick={() => onJump('backup')} />
+        <Tile icon={backupLate ? 'alert' : 'save'} tone={backupLate ? 'amber' : undefined} label="Backup"
+          value={d.meta.lastExport ? cap(shortDate(d.meta.lastExport, d.now)) : 'Never'}
+          sub={d.meta.autoBackup ? 'automatic, last saved' : 'last backup'} onClick={() => onJump('backup')} />
         {isNative
           ? <Tile icon="bell" label="Reminder" value={d.meta.reminder.enabled ? clock(d.meta.reminder.hour, d.meta.reminder.minute) : 'Off'}
               sub="daily check-in" onClick={() => onJump('reminder')} />
@@ -314,11 +320,10 @@ function CheckIn({ now, checkins, reactions, onLogSymptom }: {
   const nOnDay = reactions.filter(t => localDay(t) === day).length;
   const done = doneDay === day;
   const confirm = async () => {
-    await db.checkins.put({ day, status: nOnDay > 0 ? 'some' : 'none', at: Date.now() });
-    await noteUserWrite();
+    const undo = await checkInDay(day);
     setDoneDay(day);
     const streak = checkinStreak([...checkins, day], now);
-    celebrate(btn.current, streak >= 2 ? `Checked in. ${streak} days in a row!` : 'Checked in. Nice work.');
+    celebrate(btn.current, streak >= 2 ? `Checked in. ${streak} days in a row!` : 'Checked in. Nice work.', undo);
     setTimeout(() => setDoneDay(null), 1400);
   };
   return (
