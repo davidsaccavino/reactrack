@@ -11,6 +11,9 @@ import { simulate, BASE, CATALOG, type Scenario } from './sim/simulate';
 import type { Product } from '../src/types';
 
 const N = 200;
+// These checks are about which suspects are named; the all-foods model's
+// chances are checked in calibration.test.ts.
+const NO_MODEL = { likelihoods: false };
 // Day boundaries are local time; pin the zone so results match on every machine.
 process.env.TZ = 'UTC';
 
@@ -35,7 +38,7 @@ function run(s: Scenario): Rates {
   let ready = 0, found = 0, falseUser = 0, hiT = 0, nT = 0, hiC = 0, nC = 0;
   for (let k = 1; k <= N; k++) {
     const { eats, reactions, checkins } = simulate(k * 7919, s);
-    const m = trainModel(eats, reactions, checkins);
+    const m = trainModel(eats, reactions, checkins, [], NO_MODEL);
     if (!m.ready) continue;
     ready++;
     if (s.trigger && m.suspects.some(x => x.groups.includes(s.trigger!))) found++;
@@ -126,6 +129,25 @@ const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
   check('gluten, 30 days: found in ≥ 90%', r.found >= 0.9, pct(r.found));
 }
 
+// ---------- a total built up across meals ----------
+{
+  // Hives once the histamine eaten over 12 hours reaches 35 g. Deli meat
+  // (40 g) gets there alone; cheese (30 g) only with more. The engine that
+  // judged each food alone found histamine in 15% at 60 days and flagged
+  // something else in 60% (mostly nitrites, i.e. the deli meat itself).
+  // Measured with totals: 36% / 44.5%.
+  let ready = 0, found = 0;
+  for (let k = 1; k <= N; k++) {
+    const { eats, reactions, checkins } = simulate(k * 7919, { ...BASE, reactSym: 'hives', days: 60,
+      load: { group: 'histamine', thresh: 35, hours: 12 } });
+    const m = trainModel(eats, reactions, checkins, [], NO_MODEL);
+    if (!m.ready) continue;
+    ready++;
+    if (m.suspects.some(x => x.groups.includes('load:histamine') || x.groups.includes('histamine'))) found++;
+  }
+  check('histamine total over 12 h, 60 days: found in ≥ 30%', found / Math.max(ready, 1) >= 0.3, pct(found / Math.max(ready, 1)));
+}
+
 // ---------- foods eaten in the same sitting, scanned separately ----------
 {
   // a granola bar (oats, tree nuts) eaten with most yogurts, five minutes apart,
@@ -136,7 +158,7 @@ const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
     let ready = 0, granola = 0, other = 0, suggested = 0;
     for (let k = 1; k <= N; k++) {
       const { eats, reactions, checkins } = simulate(k * 7919, { ...BASE, trigger: 'milk', days, companion });
-      const m = trainModel(eats, reactions, checkins);
+      const m = trainModel(eats, reactions, checkins, [], NO_MODEL);
       if (!m.ready) continue;
       ready++;
       const o = m.suspects.filter(x => !x.groups.includes('milk'));
@@ -159,7 +181,7 @@ function runChecks(s: Scenario, named: string[]) {
   const sup: Record<string, number> = {}, unl: Record<string, number> = {};
   for (let k = 1; k <= N; k++) {
     const { eats, reactions, checkins } = simulate(k * 7919, s);
-    const m = trainModel(eats, reactions, checkins, named);
+    const m = trainModel(eats, reactions, checkins, named, NO_MODEL);
     if (!m.ready) continue;
     ready++;
     for (const c of m.checks) {

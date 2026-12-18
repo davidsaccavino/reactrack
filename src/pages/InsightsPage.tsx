@@ -6,7 +6,7 @@ import { db } from '../db';
 import { fmtGrams, useCheckins, useEats, useReactions } from '../hooks';
 import { isNative } from '../lib/platform';
 import { buildDoctorReport } from '../lib/doctorReport';
-import { rankLinks, rateRatio, strengthOf, STRENGTH_LEVEL, STRENGTH_MEANS, STRENGTH_WORD } from '../lib/stats';
+import { rankLinks, rateRatio, strengthOf, STRENGTH_LEVEL, STRENGTH_MEANS, STRENGTH_MEANS_CHANCE, STRENGTH_WORD } from '../lib/stats';
 import { allergyName, checkProductAllergies, groupName, type KnownAllergy } from '../lib/allergies';
 import { GROUP_LABEL } from '../lib/triggers';
 import Icon, { ToneBadge, type IconName, type Tone } from '../components/Icon';
@@ -134,7 +134,7 @@ function servingNote(s: Suspect): string | null {
 function LinkCard({ s, nShuffles, delay }: { s: Suspect; nShuffles: number; delay: number }) {
   const name = suspectName(s);
   const ratio = rateRatio(s.nExposedFollowed, s.nExposed, s.nOtherFollowed, s.nOther);
-  const strength = strengthOf(ratio, s.pValue);
+  const strength = strengthOf(ratio, s.pValue, s.probability);
   const sym = CLASS_LABEL[s.symptomClass];
   return (
     <div className="card appear" style={{ animationDelay: `${delay}ms` }}>
@@ -175,8 +175,12 @@ function LinkCard({ s, nShuffles, delay }: { s: Suspect; nShuffles: number; dela
             likely near the low end of the range.
           </p>
           <p>
-            Link strength {STRENGTH_WORD[strength]} means {STRENGTH_MEANS[strength]}. Weak, Medium and Strong all
-            passed the chance check above; the strength says how big the difference is.
+            {s.probability != null
+              ? <>Link strength {STRENGTH_WORD[strength]} means {STRENGTH_MEANS_CHANCE[strength]}. Weak, Medium and Strong all
+                  passed the chance check above; the strength says how sure ReacTrack is that this food, and not
+                  something eaten with it, plays a part. It weighs all your foods at once.</>
+              : <>Link strength {STRENGTH_WORD[strength]} means {STRENGTH_MEANS[strength]}. Weak, Medium and Strong all
+                  passed the chance check above; the strength says how big the difference is.</>}
           </p>
           {servingNote(s) && <p>{servingNote(s)}</p>}
           <p>

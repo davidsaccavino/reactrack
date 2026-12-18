@@ -61,6 +61,10 @@ export interface Scenario {
   // scan (e.g. a granola bar with yogurt): when catalog item `with` is eaten,
   // item `add` is eaten too with chance `p`. `add` is otherwise never eaten.
   companion?: { with: number; add: number; p: number };
+  // Reactions from a total built up across meals (histamine intolerance):
+  // a meal with the group sets off symptoms once the group's grams over the
+  // last `hours`, this meal included, reach `thresh`.
+  load?: { group: string; thresh: number; hours: number };
 }
 
 export const BASE: Scenario = {
@@ -74,6 +78,7 @@ export function simulate(seed: number, s: Scenario) {
   const eats: EatEvent[] = []; const reactions: ReactionEvent[] = []; const checkins: CheckIn[] = [];
   const slots = [8, 12.5, 15.5, 19, 21].slice(0, s.mealsPerDay);
   let illnessLeft = 0;
+  const loadLog: { t: number; g: number }[] = [];
   for (let d = 0; d < s.days; d++) {
     const dayStart = t0 + d * DAY;
     const dayReactions: ReactionEvent[] = [];
@@ -98,6 +103,12 @@ export function simulate(seed: number, s: Scenario) {
           eats.push({ barcode: '', productName: 'Unscanned meal', timestamp: t, portionGrams: 0, exposures: {}, unscanned: true });
         }
         if (s.trigger && (meal[s.trigger] ?? 0) >= s.thresh) triggered = true;
+        const lg = s.load ? meal[s.load.group] ?? 0 : 0;
+        if (s.load && lg > 0) {
+          loadLog.push({ t, g: lg });
+          const total = loadLog.filter(x => t - x.t < s.load!.hours * HOUR).reduce((a, x) => a + x.g, 0);
+          if (total >= s.load.thresh) triggered = true;
+        }
       });
       if (triggered && r() < s.pTrig) {
         dayReactions.push({ timestamp: ts + (1 + r() * 5) * HOUR, symptom: s.reactSym, severity: 2 });

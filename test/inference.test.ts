@@ -136,6 +136,8 @@ const model = trainModel(planted.eats, planted.reactions);
     ({ id, nExposedFollowed: k1, nExposed: n1, nOtherFollowed: k2, nOther: n2, pValue: 0.04 });
   const order = rankLinks([link('weak', 151, 230, 226, 541), link('strong', 60, 80, 40, 400), link('medium', 48, 112, 80, 400)]).map(l => l.id);
   check('links ranked strongest first', order.join(',') === 'strong,medium,weak', order.join(','));
+  const byChance = rankLinks([{ ...link('a', 60, 80, 40, 400), probability: 0.5 }, { ...link('b', 48, 112, 80, 400), probability: 0.97 }]).map(l => l.id);
+  check('model chance decides the order when there is one', byChance.join(',') === 'b,a', byChance.join(','));
 }
 
 // ---------- plain-language counts on suspects ----------
