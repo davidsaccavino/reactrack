@@ -780,6 +780,12 @@ html, body { overflow: hidden; height: 100%; }
 .weigh-item:first-of-type { border-top: 0; }
 .weigh-item span { flex: 1; color: var(--muted); }
 .weigh-item .icon-btn { width: 36px; height: 36px; }
+/* Projected weight: the when on one line, the weight and its range under it. */
+.proj-list { margin: 8px 0 4px; }
+.proj-row { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-top: 1px solid var(--outline); }
+.proj-row:first-child { border-top: 0; }
+.proj-row > span:last-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.proj-row b { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
 .text-btn { background: none; border: 0; padding: 8px 0; min-height: 44px; color: var(--primary); font-weight: 650; font-size: 0.92rem; cursor: pointer; }
 .choice-list { display: grid; gap: 8px; margin-bottom: 14px; }
 .choice { display: grid; gap: 2px; text-align: left; padding: 10px 12px; border-radius: var(--radius-sm); border: 1.5px solid var(--outline); background: none; color: var(--text); cursor: pointer; }
