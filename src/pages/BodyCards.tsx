@@ -6,7 +6,10 @@ import {
   type BodyProfile, type Sex, type WeightEntry,
 } from '../lib/energy';
 import { fmtKcal, fromKg, toKg, type NutritionSettings } from '../lib/nutrition';
-import { LIMIT_TEXT, MAX_LOSS_SHARE, type Goal } from '../lib/target';
+import {
+  LIMIT_TEXT, MAX_GAIN_SHARE, MAX_LOSS_SHARE, goalKind, goalWeightProblem, minGoalKg, type Goal, type GoalKind,
+} from '../lib/target';
+import { projectWeight, weeksByPlan } from '../lib/projection';
 import { localDay } from '../lib/vizData';
 import Icon from '../components/Icon';
 
@@ -61,6 +64,7 @@ export function BodySection({ settings, now }: { settings: NutritionSettings; no
         )}
       </div>
       {settings.body && b.weights.length > 0 && <GoalCard settings={settings} b={b} today={localDay(now)} />}
+      {b.trend && <ProjectionCard settings={settings} b={b} />}
       {b.weights.length > 0 && <WeighInList weights={b.weights} unit={unit} />}
     </div>
   );
@@ -92,35 +96,64 @@ function WeekSummary({ b, settings }: { b: BodyData; settings: NutritionSettings
   );
 }
 
-const RATES_KG = [-0.75, -0.5, -0.25, 0, 0.25];
-const RATES_LB = [-1.5, -1, -0.5, 0, 0.5];
+const RATES: Record<'lose' | 'gain', Record<'lb' | 'kg', number[]>> = {
+  lose: { kg: [-0.25, -0.5, -0.75], lb: [-0.5, -1, -1.5] },
+  gain: { kg: [0.1, 0.25], lb: [0.25, 0.5] },
+};
+const DEFAULT_RATE: Record<'lose' | 'gain', Record<'lb' | 'kg', number>> = { lose: { kg: -0.5, lb: -1 }, gain: { kg: 0.25, lb: 0.5 } };
+const KINDS: { kind: GoalKind; label: string }[] = [{ kind: 'lose', label: 'Lose' }, { kind: 'maintain', label: 'Maintain' }, { kind: 'gain', label: 'Gain' }];
 const PROTEIN_KG = [1.2, 1.6, 2.0];
 const FAT_SHARES = [0.25, 0.3, 0.35];
 
 function GoalCard({ settings, b, today }: { settings: NutritionSettings; b: BodyData; today: string }) {
   const unit = settings.weightUnit;
   const g = settings.goal;
+  const kind = g ? goalKind(g) : undefined;
+  const trendKg = b.trend?.kg ?? b.weights[b.weights.length - 1].kg;
+  const heightCm = settings.body!.heightCm;
   const save = (patch: Partial<Goal>, reset = false) => {
     const base: Goal = g ?? { rateKgPerWeek: 0, proteinPerKg: 1.6, fatShare: 0.3, since: today };
-    void saveNutrition({ goal: { ...base, ...patch, ...(reset || !g ? { since: today } : {}) } });
+    const next: Goal = { ...base, ...patch, ...(reset || !g ? { since: today } : {}) };
+    if (next.goalKg === undefined) delete next.goalKg;
+    void saveNutrition({ goal: next });
   };
-  const rates = unit === 'lb' ? RATES_LB : RATES_KG;
+  const pickKind = (k: GoalKind) => {
+    if (k === kind) return;
+    const rate = k === 'maintain' ? 0 : toKg(DEFAULT_RATE[k][unit], unit);
+    // Keep the goal weight only if it still makes sense for the new kind of goal.
+    const keep = g?.goalKg !== undefined && (k === 'maintain' || goalWeightProblem(k, g.goalKg, trendKg, heightCm) === null);
+    save({ rateKgPerWeek: rate, goalKg: keep ? g!.goalKg : undefined }, true);
+  };
+  const rates = kind === 'lose' || kind === 'gain' ? RATES[kind][unit] : [];
   const rateKg = (r: number) => toKg(r, unit);
   const sel = g ? rates.find(r => Math.abs(rateKg(r) - g.rateKgPerWeek) < 0.01) : undefined;
-  const trendKg = b.trend?.kg ?? b.weights[b.weights.length - 1].kg;
   const capped = g && g.rateKgPerWeek < -MAX_LOSS_SHARE * trendKg;
+  const reached = g?.goalKg !== undefined && kind !== 'maintain' ? b.target?.reachedDay : undefined;
   return (
     <div className="card">
       <div className="field-label">Goal</div>
-      {!g && <p className="muted small">Pick a weekly rate and ReacTrack sets a daily target from your energy estimate, updated once a week.</p>}
-      <div className="choice-list">
-        {rates.map(r => (
-          <button key={r} className={`choice${sel === r ? ' sel' : ''}`} onClick={() => save({ rateKgPerWeek: rateKg(r) }, true)}>
-            <b>{r === 0 ? 'Keep my weight steady' : `${r < 0 ? 'Lose' : 'Gain'} about ${Math.abs(r)} ${unit} a week`}</b>
-          </button>
+      {!g && <p className="muted small">Pick a goal and ReacTrack sets a daily target from your energy estimate, updated once a week.</p>}
+      <div className="seg" role="group" aria-label="Goal">
+        {KINDS.map(k => (
+          <button key={k.kind} className={kind === k.kind ? 'sel' : ''} aria-pressed={kind === k.kind} onClick={() => pickKind(k.kind)}>{k.label}</button>
         ))}
       </div>
+      {rates.length > 0 && <>
+        <div className="field-label">How fast</div>
+        <div className="choice-list">
+          {rates.map(r => (
+            <button key={r} className={`choice${sel === r ? ' sel' : ''}`} aria-pressed={sel === r} onClick={() => save({ rateKgPerWeek: rateKg(r) }, true)}>
+              <b>{`${r < 0 ? 'Lose' : 'Gain'} about ${Math.abs(r)} ${unit} a week`}</b>
+            </button>
+          ))}
+        </div>
+      </>}
       {capped && <p className="muted small">{LIMIT_TEXT.loss_rate}</p>}
+      {g && kind && <GoalWeightField key={`${kind}-${g.goalKg ?? ''}`} kind={kind} goalKg={g.goalKg} trendKg={trendKg} heightCm={heightCm} unit={unit}
+        onSave={kg => save({ goalKg: kg })} />}
+      {reached !== undefined && (
+        <p className="small">You reached your goal weight around {shortDay(dayString(reached))}. The target now keeps your weight steady there. Set a new goal weight to keep going.</p>
+      )}
       {g && <>
         <div className="field-label">Protein</div>
         <div className="seg small">
@@ -142,6 +175,95 @@ function GoalCard({ settings, b, today }: { settings: NutritionSettings; b: Body
           <button className="secondary" onClick={() => saveNutrition({ goal: undefined })}>Remove goal</button>
         </div>
       </>}
+    </div>
+  );
+}
+
+/** The goal weight: optional. Losing needs a weight below the trend, gaining one above it. */
+function GoalWeightField({ kind, goalKg, trendKg, heightCm, unit, onSave }: {
+  kind: GoalKind; goalKg?: number; trendKg: number; heightCm: number; unit: 'lb' | 'kg'; onSave: (kg: number | undefined) => void;
+}) {
+  const shown = (kg: number) => String(Math.round(fromKg(kg, unit) * 10) / 10);
+  const [text, setText] = useState(goalKg !== undefined ? shown(goalKg) : '');
+  const v = Number(text.replace(',', '.'));
+  const kg = text.trim() !== '' && Number.isFinite(v) && v > 0 ? toKg(v, unit) : NaN;
+  const holding = kind === 'maintain';
+  const problem = Number.isFinite(kg) ? (holding ? (kg >= 20 && kg <= 400 ? null : 'range') : goalWeightProblem(kind, kg, trendKg, heightCm)) : null;
+  const changed = Number.isFinite(kg) && (goalKg === undefined || Math.abs(kg - goalKg) > 0.01);
+  const msg: Record<string, string> = {
+    range: `Enter a weight between ${unit === 'lb' ? '45 and 880 lb' : '20 and 400 kg'}.`,
+    not_below: `To lose, pick a weight below your trend weight of ${fmtWeight(trendKg, unit)}.`,
+    not_above: `To gain, pick a weight above your trend weight of ${fmtWeight(trendKg, unit)}.`,
+    too_low: `That's below the weight usually considered healthy for your height (a BMI of 18.5, about ${fmtWeight(minGoalKg(heightCm), unit)}), so ReacTrack won't aim below it.`,
+  };
+  return (
+    <div>
+      <div className="weigh-row">
+        <label className="field grow">{holding ? `Weight to hold (${unit}, optional)` : `Goal weight (${unit}, optional)`}
+          <input inputMode="decimal" value={text} placeholder={shown(trendKg)} onChange={e => setText(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter' && changed && !problem) onSave(kg); }} />
+        </label>
+      </div>
+      {problem && <div className="muted small" style={{ marginTop: -8, marginBottom: 8 }}>{msg[problem]}</div>}
+      <p className="muted small">
+        {holding
+          ? 'Leave this empty to keep your weight steady wherever it is. With a weight set, the target nudges you gently back if your trend drifts more than about 1 kg (2 lb) from it.'
+          : 'With a goal weight, the target eases off as you get close, then keeps your weight steady once you reach it.'}
+      </p>
+      {(changed || goalKg !== undefined) && (
+        <div className="row-actions">
+          {changed && <button className="secondary" disabled={!!problem} onClick={() => onSave(kg)}>{goalKg === undefined ? 'Set goal weight' : 'Update goal weight'}</button>}
+          {goalKg !== undefined && <button className="secondary" onClick={() => onSave(undefined)}>Clear goal weight</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Where the trend is headed: weight in 4 and 12 weeks, and when it reaches the goal weight. */
+function ProjectionCard({ settings, b }: { settings: NutritionSettings; b: BodyData }) {
+  const unit = settings.weightUnit;
+  const trend = b.trend!;
+  const g = settings.goal;
+  const kind = g ? goalKind(g) : undefined;
+  const goalKg = g?.goalKg !== undefined && kind !== 'maintain' ? g.goalKg : undefined;
+  const p = projectWeight(trend, b.today, goalKg);
+  const dir = kind === 'lose' ? -1 : kind === 'gain' ? 1 : 0;
+  // Once the trend would pass the goal weight, the target holds it there instead.
+  const pastGoal = (kg: number) => goalKg !== undefined && b.target && dir !== 0 && (kg - goalKg) * dir > 0;
+  const pg = p.goal;
+  // If the person eats to the target: the goal rate (inside the rate caps), easing off near the end.
+  const planRate = g && b.target ? Math.max(-MAX_LOSS_SHARE * trend.kg, Math.min(MAX_GAIN_SHARE * trend.kg, g.rateKgPerWeek)) : 0;
+  const planWeeks = goalKg !== undefined && b.target && planRate !== 0 && b.target.reachedDay === undefined && pg?.pace !== 'reached'
+    ? weeksByPlan(goalKg - trend.kg, planRate) : undefined;
+  const goalW = goalKg !== undefined ? fmtWeight(goalKg, unit) : '';
+  return (
+    <div className="card">
+      <div className="field-label">Where you're headed</div>
+      <div className="small">At your current pace ({fmtRate(trend.slope, unit)}), your trend weight would be about:</div>
+      <div className="proj-list">
+        {p.points.map(pt => (
+          <div key={pt.weeks} className="proj-row">
+            <span className="muted small">In {pt.weeks} weeks, {shortDay(dayString(pt.day))}</span>
+            {pastGoal(pt.kg) ? (
+              <span><b>{goalW}</b><span className="muted small">your goal weight, where the target keeps you</span></span>
+            ) : (
+              <span><b>{fmtWeight(pt.kg, unit)}</b><span className="muted small">likely {fmtWeight(pt.low, unit)} to {fmtWeight(pt.high, unit)}</span></span>
+            )}
+          </div>
+        ))}
+      </div>
+      {pg && <p className="small">
+        {pg.pace === 'reached' ? `You're at your goal weight of ${goalW}.`
+          : pg.pace === 'away' ? `Your trend isn't moving toward ${goalW} yet. A new target takes a week or two to show on the scale.`
+          : pg.pace === 'slow' ? `At this pace, ${goalW} is more than a year away.`
+          : pg.late !== undefined ? `At this pace you'd reach ${goalW} around ${shortDay(dayString(pg.day!))}, likely between ${shortDay(dayString(pg.early!))} and ${shortDay(dayString(pg.late))}.`
+          : `At this pace you'd reach ${goalW} around ${shortDay(dayString(pg.day!))}. It could take a good deal longer, but likely not before ${shortDay(dayString(pg.early!))}.`}
+      </p>}
+      {planWeeks !== undefined && Number.isFinite(planWeeks) && planWeeks <= 104 && (
+        <p className="small">Eating to your target ({fmtRate(planRate / 7, unit)}, easing off near the end), you'd get there around {shortDay(dayString(b.today + Math.round(planWeeks * 7)))}.</p>
+      )}
+      <p className="muted small">This carries your trend line forward. About 4 times in 5, the trend you see later lands inside these ranges. Paces often slow over the weeks, so dates are rougher than weights.</p>
     </div>
   );
 }

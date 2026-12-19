@@ -5,6 +5,16 @@
 // Guardrails: loss capped at 1% of trend weight a week and gain at 0.5%; the
 // target never goes below the estimated resting rate; a weekly change is capped
 // at 250 kcal unless the person resets the goal.
+//
+// With a goal weight: the goal rate's sign says lose (below 0), keep steady (0)
+// or gain (above 0). Within three weeks of the goal weight at the goal rate,
+// the rate eases off to a third of the distance left a week, so the trend lands
+// on the goal rather than past it. Once the trend comes within 0.5 kg, the goal
+// counts as reached and the target holds the goal weight: no change inside
+// 1 kg of it, and outside that a gentle nudge back (an eighth of the distance a
+// week, at most 0.25 kg). Keeping steady with a goal weight works the same way.
+// The 250 kcal weekly cap still applies, so the switch to holding steady eases
+// calories back up over two or three weeks.
 
 import {
   KCAL_PER_KG, dayNumber, estimateExpenditure, restingRate, weightTrend,
@@ -14,10 +24,16 @@ import {
 export const MAX_LOSS_SHARE = 0.01;   // of trend weight a week
 export const MAX_GAIN_SHARE = 0.005;
 export const MAX_WEEKLY_CHANGE = 250; // kcal
+export const TAPER_WEEKS = 3;         // ease off when the goal weight is closer than this many weeks at the goal rate
+export const REACHED_KG = 0.5;        // the trend within this of the goal weight counts as reaching it
+export const HOLD_BAND_KG = 1;        // once held, no change while the trend stays this close
+export const HOLD_NUDGE_WEEKS = 8;    // outside the band, aim back at the goal weight over this many weeks
+export const MAX_HOLD_NUDGE = 0.25;   // kg a week, at most
 
 /** The person's goal. Stored with the nutrition settings. */
 export interface Goal {
-  rateKgPerWeek: number;      // negative to lose, 0 to keep weight steady
+  rateKgPerWeek: number;      // negative to lose, 0 to keep weight steady, positive to gain
+  goalKg?: number;            // goal weight; when set, the target eases off near it and then holds it
   proteinPerKg: number;       // grams of protein per kg of trend weight
   fatShare: number;           // share of calories from fat (0.2 to 0.4)
   since: string;              // YYYY-MM-DD: set or last reset; the 250 kcal cap starts again here
@@ -31,7 +47,24 @@ export function isGoal(x: unknown): x is Goal {
   return finite(o.rateKgPerWeek) && o.rateKgPerWeek >= -1.5 && o.rateKgPerWeek <= 1
     && finite(o.proteinPerKg) && o.proteinPerKg >= 0.8 && o.proteinPerKg <= 3
     && finite(o.fatShare) && o.fatShare >= 0.2 && o.fatShare <= 0.4
-    && typeof o.since === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.since);
+    && typeof o.since === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.since)
+    && (o.goalKg === undefined || (finite(o.goalKg) && o.goalKg >= 20 && o.goalKg <= 400));
+}
+
+export type GoalKind = 'lose' | 'maintain' | 'gain';
+export const goalKind = (g: Pick<Goal, 'rateKgPerWeek'>): GoalKind =>
+  g.rateKgPerWeek < 0 ? 'lose' : g.rateKgPerWeek > 0 ? 'gain' : 'maintain';
+
+/** BMI 18.5 at this height: a lose goal can't aim below it. */
+export const minGoalKg = (heightCm: number) => 18.5 * (heightCm / 100) ** 2;
+
+/** Why a goal weight can't be used for this kind of goal, or null when it can. */
+export function goalWeightProblem(kind: GoalKind, goalKg: number, trendKg: number, heightCm: number): 'not_below' | 'not_above' | 'too_low' | 'range' | null {
+  if (!(goalKg >= 20 && goalKg <= 400)) return 'range';
+  if (kind === 'lose' && goalKg < minGoalKg(heightCm) - 0.05) return 'too_low';
+  if (kind === 'lose' && goalKg > trendKg - REACHED_KG) return 'not_below';
+  if (kind === 'gain' && goalKg < trendKg + REACHED_KG) return 'not_above';
+  return null;
 }
 
 export interface Macros { kcal: number; protein: number; fat: number; carbs: number }
@@ -44,7 +77,7 @@ export function macroSplit(kcal: number, trendKg: number, goal: Pick<Goal, 'prot
   return { kcal: Math.round(kcal), protein, fat, carbs };
 }
 
-export type Limit = 'loss_rate' | 'gain_rate' | 'resting' | 'weekly_change';
+export type Limit = 'loss_rate' | 'gain_rate' | 'resting' | 'weekly_change' | 'nearing_goal' | 'holding_goal' | 'back_to_goal';
 
 export interface TargetWeek {
   day: number;                // day number the target took effect
@@ -61,6 +94,7 @@ export interface Target extends Macros {
   limits: Limit[];
   weeks: TargetWeek[];
   nextUpdate: number;         // day number of the next weekly update
+  reachedDay?: number;        // update day the trend first came within 0.5 kg of the goal weight
 }
 
 /**
@@ -82,6 +116,7 @@ export function computeTarget(
   const weeks: TargetWeek[] = [];
   let prev: number | undefined;
   let trendKg = sorted[0].kg;
+  let reachedDay: number | undefined;
   for (const d of updates) {
     const step = [...est.steps].reverse().find(s => s.day <= d);
     const E = step ? step.kcal : est.start;
@@ -89,6 +124,18 @@ export function computeTarget(
     trendKg = tr?.kg ?? lastWeightBefore(sorted, d) ?? trendKg;
     const limits: Limit[] = [];
     let rate = goal.rateKgPerWeek;
+    if (goal.goalKg !== undefined) {
+      const gap = goal.goalKg - trendKg;          // kg still to go, signed
+      const dir = Math.sign(goal.rateKgPerWeek);
+      if (reachedDay === undefined && tr && dir !== 0 && gap * dir <= REACHED_KG) reachedDay = d;
+      if (dir === 0 || reachedDay !== undefined) {
+        rate = Math.abs(gap) > HOLD_BAND_KG ? Math.max(-MAX_HOLD_NUDGE, Math.min(MAX_HOLD_NUDGE, gap / HOLD_NUDGE_WEEKS)) : 0;
+        limits.push(rate === 0 ? 'holding_goal' : 'back_to_goal');
+      } else if (Math.abs(gap) < Math.abs(rate) * TAPER_WEEKS) {
+        rate = (dir * Math.abs(gap)) / TAPER_WEEKS;
+        limits.push('nearing_goal');
+      }
+    }
     if (rate < -MAX_LOSS_SHARE * trendKg) { rate = -MAX_LOSS_SHARE * trendKg; limits.push('loss_rate'); }
     if (rate > MAX_GAIN_SHARE * trendKg) { rate = MAX_GAIN_SHARE * trendKg; limits.push('gain_rate'); }
     let T = E + (rate * KCAL_PER_KG) / 7;
@@ -109,6 +156,7 @@ export function computeTarget(
   return {
     ...macroSplit(last.kcal, trendKg, goal),
     expenditure: est, trendKg, rate: last.rate, limits: last.limits, weeks, nextUpdate,
+    ...(reachedDay !== undefined ? { reachedDay } : {}),
   };
 }
 
@@ -124,4 +172,7 @@ export const LIMIT_TEXT: Record<Limit, string> = {
   gain_rate: 'Your goal rate is above 0.5% of your weight a week, so the target aims for 0.5%.',
   resting: 'The target is kept at your estimated resting energy, the least it goes to.',
   weekly_change: 'The target moves at most 250 kcal a week. Reset the goal to start from the full new number.',
+  nearing_goal: "You're close to your goal weight, so the target eases off to land on it rather than past it.",
+  holding_goal: 'You reached your goal weight, so the target now keeps your weight steady there.',
+  back_to_goal: 'Your trend has moved away from your goal weight, so the target nudges it gently back.',
 };
