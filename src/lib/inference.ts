@@ -76,6 +76,12 @@ export const ENGINE = {
   minExposed: 3,          // a group needs >= 3 exposed and >= 3 unexposed meals to be tested
   maxPermutations: 199,
   maxSuspects: 6,
+  // A suspect (food or meal pattern) needs at least this many of its meals
+  // followed by symptoms, and symptoms more often after it than after the
+  // meals it was compared with. The chance check scores how symptoms are
+  // shared out among meals, so one symptom pinned on one meal in an
+  // otherwise quiet comparison group can pass it; that is not a pattern.
+  minSupport: 3,
   coverageHours: 12,      // a meal is "observed" if every day touched by [t, t + 12 h] is observed
   aliasFrac: 0.1,         // "almost never eaten apart": <= max(1, 10%) of meals apart, both ways
   refDoseQuantile: 0.2,
@@ -601,6 +607,8 @@ function trainCore(
 
   // --- step-down rounds ---
   const excluded: Set<number>[] = Array.from({ length: NC }, () => new Set<number>());
+  // features that beat chance but had too few meals behind them (ENGINE.minSupport)
+  const rejected: Set<number>[] = Array.from({ length: NC }, () => new Set<number>());
   const suspects: Suspect[] = [];
   const expMeals: number[][] = [];  // each suspect's meals, in its round
   const expFeat: number[] = [];     // ...and the feature that won it
@@ -618,7 +626,7 @@ function trainCore(
     const members = fullMembers(c);
     const lists = new Map<number, number[]>();
     for (const i of members) for (const g of exposed[i]) {
-      if (excluded[c].has(g)) continue;
+      if (excluded[c].has(g) || rejected[c].has(g)) continue;
       let l = lists.get(g); if (!l) lists.set(g, (l = [])); l.push(i);
     }
     const fam: ClassFamily = { c, members, ...splitMembers(members, partly), exposedLists: lists, ...stratify(c, new Set()) };
@@ -633,7 +641,7 @@ function trainCore(
     return lists.size ? fam : null;
   };
 
-  for (let round = 0; round < ENGINE.maxSuspects; round++) {
+  for (let round = 0, tries = 0; round < ENGINE.maxSuspects && tries < 4 * ENGINE.maxSuspects; round++, tries++) {
     const fams = SYMPTOM_CLASSES.map((_, c) => buildFamily(c)).filter((f): f is ClassFamily => !!f);
     if (!fams.length) break;
 
@@ -651,6 +659,22 @@ function trainCore(
     }
     const p = (1 + atLeast) / (1 + nShifts);
     if (p > ENGINE.alpha) break;
+
+    // Enough meals behind it? Counted as the result card shows them.
+    {
+      const { fam: f0, g: g0 } = best;
+      const fl0 = followed[f0.c];
+      const ex0 = f0.members.filter(i => exposed[i].includes(g0));
+      const ot0 = f0.members.filter(i => !exposed[i].includes(g0) && known(i, g0));
+      const nf = ex0.filter(i => fl0[i]).length;
+      const rateIn = nf / Math.max(1, ex0.length);
+      const rateOut = ot0.filter(i => fl0[i]).length / Math.max(1, ot0.length);
+      if (nf < ENGINE.minSupport || !(rateIn > rateOut)) {
+        rejected[f0.c].add(g0);
+        round--; // not a suspect: look again without it
+        continue;
+      }
+    }
 
     // aliased groups: almost never eaten apart from the winner (both ways)
     const { fam, g: gBest } = best;

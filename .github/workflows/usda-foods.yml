@@ -2,7 +2,8 @@ name: USDA food file
 
 # Builds public/foods/usda-foods-v1.json from USDA FoodData Central (public
 # domain) and commits it, with the build report, to the PR's branch. Runs when
-# the build script or its rules change, or by hand.
+# the build script or its rules change (the label patterns in triggers.ts
+# included), or by hand.
 
 on:
   pull_request:
@@ -11,6 +12,7 @@ on:
       - scripts/build-foods.ts
       - src/lib/foodBuild.ts
       - src/lib/foodGroups.ts
+      - src/lib/triggers.ts
   workflow_dispatch:
 
 permissions:

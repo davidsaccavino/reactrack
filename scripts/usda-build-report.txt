@@ -29,4 +29,4 @@ Survey dishes (FNDDS) ingredient weights:
          57 g  Onions, cooked, boiled, drained, without salt
          99 g  Sausage, Italian, pork, mild, cooked, pan-fried
 Foods per trigger group:
-  gluten 3033, milk 2718, corn 1802, soy 1696, seed_oils 1694, egg 940, gos_legumes 800, histamine 708, onion 692, tomato 501, fish 500, cocoa 496, citrus 359, shellfish 282, tree_nut 263, caffeine 263, oats 235, alcohol 222, celery 192, peanut 181, garlic 180, capsaicin 106, coconut 93, fructose 89, artificial_sweeteners 67, yeast 66, mustard 58, sesame 55, propionates 16, polyols 5, fructans 5, msg 4, phosphates 4, gums 3, emulsifiers 2
+  gluten 3033, milk 2718, corn 1802, soy 1696, seed_oils 1694, egg 940, gos_legumes 800, histamine 708, onion 692, tomato 501, fish 500, cocoa 496, citrus 342, shellfish 282, tree_nut 263, caffeine 263, oats 235, alcohol 222, celery 192, peanut 181, garlic 180, capsaicin 106, coconut 93, fructose 89, artificial_sweeteners 67, yeast 66, mustard 58, sesame 55, propionates 16, polyols 5, fructans 5, msg 4, phosphates 4, gums 3, emulsifiers 2
