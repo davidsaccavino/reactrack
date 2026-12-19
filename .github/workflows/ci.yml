@@ -58,6 +58,16 @@ jobs:
       - name: Gradle assembleDebug
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon --stacktrace
+      - name: Health Connect permissions
+        # Google Play asks apps to justify every Health Connect permission in the
+        # manifest. ReacTrack only reads weight; the plugin's others are removed in
+        # AndroidManifest.xml. Fail if any other one reaches the built app.
+        run: |
+          merged=$(find android/app/build/intermediates -path '*merged_manifest*' -path '*ebug*' -name AndroidManifest.xml | head -1)
+          echo "Merged manifest: $merged"
+          perms=$(grep -o 'android.permission.health.[A-Z_0-9]*' "$merged" | sort -u)
+          echo "$perms"
+          test "$perms" = "android.permission.health.READ_WEIGHT"
       - name: APK size
         # The debug APK is large on its own (about 80 MB, mostly debug native
         # code), so print it, and the bundled food file, without a limit.

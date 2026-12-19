@@ -8,6 +8,7 @@ import { amountText } from './lib/foods';
 import { dayNumber, estimateExpenditure, fullDayIntake, weightTrend, type Estimate, type Trend, type WeightEntry } from './lib/energy';
 import { computeTarget, type Target } from './lib/target';
 import { localDay } from './lib/vizData';
+import { HEALTH_CONNECT_KEY, addSkipped, parseHealthConnect } from './lib/healthConnect';
 import { ALLERGIES_KEY, ALLERGY_SETUP_KEY, groupName, parseAllergies, suspectedGroups, type KnownAllergy } from './lib/allergies';
 
 export function useEats() {
@@ -49,6 +50,17 @@ export function useWeights(): WeightEntry[] | undefined {
 /** Save a weigh-in, replacing any for that day. */
 export async function saveWeight(day: string, kg: number) {
   await db.weights.put({ day, kg: Math.round(kg * 100) / 100, at: Date.now() });
+}
+
+/** Delete a weigh-in. One brought in from Health Connect is remembered, so the next sync doesn't bring it back. */
+export async function deleteWeighIn(w: WeightEntry) {
+  await db.transaction('rw', db.weights, db.meta, async () => {
+    await db.weights.delete(w.day);
+    if (w.source === 'healthConnect') {
+      const s = parseHealthConnect((await db.meta.get(HEALTH_CONNECT_KEY))?.value);
+      await db.meta.put({ key: HEALTH_CONNECT_KEY, value: { ...s, skipped: addSkipped(s.skipped, w.day, localDay(Date.now())) } });
+    }
+  });
 }
 
 /** Take the body profile out of the nutrition settings (for "Delete all data"). */

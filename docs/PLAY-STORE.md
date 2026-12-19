@@ -89,7 +89,45 @@ names conditions worth asking about, so keep the "doesn't diagnose" wording in
 the listing and the app. Naming conditions could make the app a medical device
 under US FDA rules, so that's worth a look before a wide release.
 
+## Health Connect
+
+ReacTrack can read weight from Health Connect (off until the user turns it on
+under Your data > Weight from Health Connect). It asks for one permission,
+`READ_WEIGHT`, and writes nothing. The plugin declares every Health Connect
+permission it supports; all but `READ_WEIGHT` are removed in
+`android/app/src/main/AndroidManifest.xml`, and CI fails if any other one
+reaches the built app.
+
+Before the first upload that includes it:
+
+1. **Health apps declaration** (Play Console > App content). Pick the
+   feature that fits (weight tracking falls under Body composition) and
+   justify the one data type, for example: "Reads weight so users with a
+   smart scale or another app don't have to type weigh-ins. Each day's
+   earliest reading becomes a weigh-in on the phone and feeds the weight
+   trend and the daily energy estimate. Nothing is written to Health Connect
+   or sent off the device." Google allow-lists data types per package name;
+   adding or dropping a type later means submitting the form again.
+2. **Privacy policy.** Google requires the policy on the store listing to be
+   the same one Health Connect shows from its permission screen. The app shows
+   `public/privacypolicy.html`, which is generated from `docs/PRIVACY.md`
+   (`npx tsx scripts/privacy-html.ts`; a test fails if it's out of date), so
+   link `docs/PRIVACY.md` (or a published copy of it) on the listing. The
+   placeholder contact at its end still needs your real one.
+3. **Data safety form.** Google's Health Connect page says the form must
+   cover health information. Weight read from Health Connect stays on the
+   phone, which by Google's definition isn't "collected"; check how the
+   current form wants on-device health data declared before you submit.
+4. Health Connect ships with Android 14 and later. On Android 8 to 13 users
+   install "Health Connect by Android" from Play; the app's card links there.
+
 ## iOS (later)
 
 Needs a Mac with Xcode and an Apple Developer account (US$99 a year). The icon
 and launch screen are already in `ios/`.
+
+The Health Connect plugin is kept out of the iOS build (`ios.includePlugins`
+in `capacitor.config.json`), since ReacTrack doesn't use Apple Health yet and
+an app that links HealthKit without using it can run into App Store review
+problems. A new native plugin has to be added to that list to reach iOS; a
+test checks this.

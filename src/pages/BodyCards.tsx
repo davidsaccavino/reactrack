@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { db, noteUserWrite } from '../db';
-import { saveNutrition, saveWeight, useBody, type BodyData } from '../hooks';
+import { noteUserWrite } from '../db';
+import { deleteWeighIn, saveNutrition, saveWeight, useBody, type BodyData } from '../hooks';
 import {
   ACTIVITY_LEVELS, MIN_FULL_DAYS, cmFromFeetInches, dayNumber, dayString, feetInches, fmtRate, fmtWeight, roundKcal, trendSeries,
   type BodyProfile, type Sex, type WeightEntry,
@@ -219,8 +219,8 @@ function WeighInList({ weights, unit }: { weights: WeightEntry[]; unit: 'lb' | '
       {recent.slice(0, shown).map(w => (
         <div key={w.day} className="weigh-item">
           <span>{shortDay(w.day)}</span>
-          <b>{fmtWeight(w.kg, unit)}</b>
-          <button className="icon-btn" aria-label={`Delete the weigh-in on ${shortDay(w.day)}`} onClick={() => db.weights.delete(w.day)}>
+          <b>{fmtWeight(w.kg, unit)}{w.source === 'healthConnect' && <span className="muted small"> · Health Connect</span>}</b>
+          <button className="icon-btn" aria-label={`Delete the weigh-in on ${shortDay(w.day)}`} onClick={() => void deleteWeighIn(w)}>
             <Icon name="close" size={16} />
           </button>
         </div>

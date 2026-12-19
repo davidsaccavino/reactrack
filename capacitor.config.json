@@ -14,5 +14,16 @@
       "style": "DARK",
       "initialViewportFitValueHint": "cover"
     }
+  },
+  "ios": {
+    "includePlugins": [
+      "@capacitor-mlkit/barcode-scanning",
+      "@capacitor-mlkit/text-recognition",
+      "@capacitor/app",
+      "@capacitor/camera",
+      "@capacitor/filesystem",
+      "@capacitor/local-notifications",
+      "@capacitor/share"
+    ]
   }
 }

@@ -18,8 +18,9 @@ import Topic from '../components/Topic';
 import ResultsSection, { AllergiesSection, CLASS_ICON, DoctorReportCard } from './InsightsPage';
 import LogsList from './LogsList';
 import { ChancesCard, GuidedTestsCard, TimingCard } from './AccuracyCards';
-import { AboutCard, BackupCard, LookCard, ReminderCard } from './AppCards';
-import { isNative } from '../lib/platform';
+import { AboutCard, BackupCard, HealthConnectCard, LookCard, ReminderCard } from './AppCards';
+import { isNative, platform } from '../lib/platform';
+import { HEALTH_CONNECT_KEY, parseHealthConnect, type HealthConnectSettings } from '../lib/healthConnect';
 import { DEFAULT_REMINDER, parseReminder } from '../lib/reminderSchedule';
 import { GLASS_KEY, parseGlassMode, type GlassMode } from '../lib/glass';
 import { AUTO_BACKUP_KEY, lastBackupAt, parseAutoBackup } from '../lib/autoBackupPlan';
@@ -279,6 +280,8 @@ export function ResultsPage({ model, allergies, onEditAllergies }: {
 /** Far right: backup, reminder, look, and about. */
 export function DataPage({ model, allergies }: { model?: ModelState; allergies?: KnownAllergy[] }) {
   const d = useData(model, allergies);
+  const nutrition = useNutrition();
+  const hc = parseHealthConnect(useLiveQuery(() => db.meta.get(HEALTH_CONNECT_KEY), [])?.value);
   if (!d) return null;
   const s = summaries(d, model, allergies);
   return (
@@ -286,6 +289,7 @@ export function DataPage({ model, allergies }: { model?: ModelState; allergies?:
       <Topic id="backup" icon="save" title="Backup" defaultOpen summary={s.backup}><BackupCard /></Topic>
       <Topic id="nutrition" icon="pie" title="Calories and macros" summary={<NutritionSummary />}><NutritionSettingsCard /></Topic>
       {isNative && <Topic id="reminder" icon="bell" title="Check-in reminder" defaultOpen summary={s.reminder}><ReminderCard /></Topic>}
+      {platform === 'android' && (hc.enabled || (nutrition?.enabled && !nutrition.hideWeight)) && <Topic id="health-connect" icon="scale" title="Weight from Health Connect" summary={<HealthConnectSummary s={hc} />}><HealthConnectCard /></Topic>}
       <Topic id="look" icon="eye" title="Look" defaultOpen summary={s.look}><LookCard /></Topic>
       <Topic id="about" icon="info" title="About and your data" summary={s.about}><AboutCard /></Topic>
     </div>
@@ -301,6 +305,10 @@ function DiarySummary({ settings, now }: { settings: NutritionSettings; now: num
   if (settings.hideCalories) return <>{`${fmtMacro(t?.protein ?? 0)} g protein today`}</>;
   const kcal = t?.kcal ?? 0;
   return <>{target ? `${fmtKcal(kcal)} of ${fmtKcal(target.kcal)} kcal today` : `${fmtKcal(kcal)} kcal today`}</>;
+}
+
+function HealthConnectSummary({ s }: { s: HealthConnectSettings }) {
+  return <>{!s.enabled ? 'Off' : s.problem ? 'On, needs a look' : 'On, bringing in weigh-ins'}</>;
 }
 
 function NutritionSummary() {
