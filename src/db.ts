@@ -1,6 +1,7 @@
 import Dexie, { type EntityTable } from 'dexie';
 import type { Product, EatEvent, ReactionEvent, CheckIn, Recipe } from './types';
 import { MAPPING_VERSION } from './lib/triggers';
+import { ESTIMATE_VERSION } from './lib/massEstimate';
 import { regroupProduct, exposuresForPortion } from './lib/off';
 import { requestPersistence } from './lib/storage';
 import { ALLERGIES_KEY, ALLERGY_SETUP_KEY, parseAllergies, type KnownAllergy } from './lib/allergies';
@@ -60,13 +61,15 @@ export async function noteUserWrite() {
 }
 
 /**
- * Re-derive every product's trigger groups, and every logged meal's grams per
- * group, when the ingredient mapping has changed since they were saved.
+ * Re-derive every product's trigger groups and ingredient amounts, and every
+ * logged meal's grams per group, when the ingredient mapping or the amount
+ * estimate has changed since they were saved.
  * Meals keep their time and portion; only exposures change.
  */
 export async function ensureMappingCurrent(): Promise<{ products: number; eats: number } | null> {
   const stored = (await getMeta<number>('mappingVersion')) ?? 1;
-  if (stored >= MAPPING_VERSION) return null;
+  const storedEstimate = (await getMeta<number>('estimateVersion')) ?? 1;
+  if (stored >= MAPPING_VERSION && storedEstimate >= ESTIMATE_VERSION) return null;
   let nProducts = 0, nEats = 0;
   await db.transaction('rw', db.products, db.eats, db.meta, async () => {
     const products = await db.products.toArray();
@@ -94,6 +97,7 @@ export async function ensureMappingCurrent(): Promise<{ products: number; eats: 
     }
     await db.eats.bulkPut(changed);
     await db.meta.put({ key: 'mappingVersion', value: MAPPING_VERSION });
+    await db.meta.put({ key: 'estimateVersion', value: ESTIMATE_VERSION });
   });
   return { products: nProducts, eats: nEats };
 }
@@ -228,6 +232,8 @@ export async function importAll(raw: unknown, mode: 'merge' | 'replace') {
     }
     // An older file's groups come from an older mapping: re-derive them.
     if (bundle.mappingVersion < MAPPING_VERSION) await db.meta.put({ key: 'mappingVersion', value: bundle.mappingVersion });
+    // Imported products carry amounts from whatever version made the file: redo them.
+    await db.meta.put({ key: 'estimateVersion', value: 1 });
   });
   await ensureMappingCurrent();
   await noteUserWrite();
