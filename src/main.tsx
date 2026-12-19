@@ -19,6 +19,10 @@ async function start() {
     }
     // Then a backup file outside the app, once a day or so when something changed.
     import('./lib/autoBackup').then(m => m.startAutoBackup()).catch(e => console.error('auto backup failed', e));
+    // Weigh-ins from Health Connect, if turned on (Android only).
+    if (platform === 'android') {
+      import('./lib/healthConnectSync').then(m => m.startHealthConnectSync()).catch(e => console.error('Health Connect sync failed', e));
+    }
   }
   createRoot(document.getElementById('root')!).render(
     <StrictMode>

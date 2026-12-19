@@ -1,6 +1,6 @@
 # ReacTrack privacy policy
 
-_Last updated: December 18, 2026_
+_Last updated: December 19, 2026_
 
 ReacTrack helps you log what you eat and how you feel, and looks for foods
 that line up with your symptoms. It is built so that your logs stay with you.
@@ -36,6 +36,28 @@ ingredient list are read on your phone and are not kept or sent anywhere.
   turn it off in the app.
 - **Phone backups.** If your phone backs itself up to Google or iCloud, that
   backup can include ReacTrack's data, under your Google or Apple account.
+
+## Health Connect (Android)
+
+If you turn on "Bring in weight from Health Connect", ReacTrack asks Android for
+permission to read your weight from Health Connect, and nothing else. It never
+writes to Health Connect.
+
+- **What it reads:** weight readings from the last 30 days, each time you open
+  the app (at most every 15 minutes) and when you tap Sync now.
+- **What it does with them:** saves the earliest reading of each day as a
+  weigh-in on your phone, where it feeds the weight trend and the energy
+  estimate. A weigh-in you typed in yourself is never replaced.
+- **Where it goes:** nowhere. The readings stay in ReacTrack's storage on your
+  phone, like your other logs. They are not sent to the developer or anyone
+  else, not sold, and not used for ads. They leave the phone only in the
+  backups and exports described above.
+- **Stopping:** turn the switch off in ReacTrack, and take back the permission
+  in Health Connect's settings. Weigh-ins already brought in stay until you
+  delete them; the app has a button to remove them all.
+
+ReacTrack's use of information received from Health Connect follows the
+Health Connect Permissions policy, including its Limited Use requirements.
 
 ## Notifications
 

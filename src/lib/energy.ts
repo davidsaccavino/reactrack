@@ -49,7 +49,9 @@ export const ACTIVITY_LEVELS: { value: number; label: string; sub: string }[] = 
 export interface WeightEntry {
   day: string;                // local calendar day, YYYY-MM-DD (primary key)
   kg: number;
-  at: number;                 // when it was entered
+  at: number;                 // when it was entered (for Health Connect, when it was measured)
+  source?: 'healthConnect';   // brought in from Health Connect; hand-entered when absent
+  hcId?: string;              // Health Connect's id for the reading
 }
 
 const finite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
@@ -67,7 +69,8 @@ export function isWeightEntry(x: unknown): x is WeightEntry {
   if (typeof x !== 'object' || x === null) return false;
   const o = x as Record<string, unknown>;
   return typeof o.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.day)
-    && finite(o.kg) && o.kg >= 20 && o.kg <= 400 && finite(o.at);
+    && finite(o.kg) && o.kg >= 20 && o.kg <= 400 && finite(o.at)
+    && (o.source === undefined || o.source === 'healthConnect') && (o.hcId === undefined || typeof o.hcId === 'string');
 }
 
 /** Days since 1970-01-01 for a YYYY-MM-DD day (calendar arithmetic, no time zone). */

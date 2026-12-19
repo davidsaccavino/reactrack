@@ -7,6 +7,7 @@ import { isNative, platform } from '../lib/platform';
 import { DEFAULT_REMINDER, parseReminder, type ReminderSettings } from '../lib/reminderSchedule';
 import { GLASS_KEY, parseGlassMode, type GlassMode } from '../lib/glass';
 import { AUTO_BACKUP_KEY, parseAutoBackup } from '../lib/autoBackupPlan';
+import { HEALTH_CONNECT_KEY, HEALTH_CONNECT_STORE_URL, parseHealthConnect, type HealthConnectProblem } from '../lib/healthConnect';
 
 const PERSIST_TEXT: Record<PersistState, string> = {
   persisted: 'Your browser has agreed to keep this data unless you clear it yourself.',
@@ -139,7 +140,7 @@ export function AboutCard() {
   const wipe = async () => {
     if (!confirm('Delete ALL local data? Export first if you want a backup.')) return;
     await Promise.all([db.products.clear(), db.eats.clear(), db.reactions.clear(), db.checkins.clear(),
-      db.recipes.clear(), db.weights.clear(), db.meta.delete('knownAllergies'), forgetBody()]);
+      db.recipes.clear(), db.weights.clear(), db.meta.delete('knownAllergies'), db.meta.delete(HEALTH_CONNECT_KEY), forgetBody()]);
     setMsg(isNative
       ? 'All data deleted from the app. Automatic backup files in the ReacTrack folder stay until you delete them there.'
       : 'All data deleted.');
@@ -229,6 +230,60 @@ export function LookCard() {
         ))}
       </div>
       <p className="muted small" style={{ margin: 0 }}>{GLASS_TEXT[mode]}</p>
+    </div>
+  );
+}
+
+const HC_PROBLEM: Record<HealthConnectProblem, string> = {
+  notInstalled: 'Health Connect isn\'t on this phone. It comes with Android 14 and later; on older phones it\'s a free app from Google Play.',
+  needsUpdate: 'Health Connect needs an update before ReacTrack can read from it. Update it from Google Play, then try again.',
+  denied: 'ReacTrack doesn\'t have permission to read your weight. If no permission screen appeared, allow Weight for ReacTrack in Health Connect\'s settings, then try again.',
+  failed: 'Reading from Health Connect didn\'t work.',
+};
+
+/** Android: bring weigh-ins in from Health Connect. Off until turned on. */
+export function HealthConnectCard() {
+  const s = parseHealthConnect(useLiveQuery(() => db.meta.get(HEALTH_CONNECT_KEY), [])?.value);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const run = async (f: (m: typeof import('../lib/healthConnectSync')) => Promise<unknown>) => {
+    setBusy(true); setMsg(null);
+    try { await f(await import('../lib/healthConnectSync')); }
+    catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+  const toggle = (on: boolean) => run(m => (on ? m.connectHealthConnect() : m.disconnectHealthConnect()));
+  const removeImported = () => run(async m => {
+    if (!confirm('Remove every weigh-in that came from Health Connect? Weigh-ins you typed in stay.')) return;
+    const n = await m.removeImportedWeighIns();
+    setMsg(n ? `Removed ${n} weigh-in${n === 1 ? '' : 's'} from Health Connect.` : 'No weigh-ins from Health Connect to remove.');
+  });
+  return (
+    <div className="card">
+      <label className="check-row" style={{ marginBottom: 6 }}>
+        <input type="checkbox" checked={s.enabled} disabled={busy} onChange={e => { void toggle(e.target.checked); }} />
+        <b>Bring in weight from Health Connect</b>
+      </label>
+      <p className="muted small">
+        {s.enabled
+          ? <>Weigh-ins from your scale or other apps come in when you open ReacTrack. The earliest reading each day
+              counts, and a weigh-in you typed in yourself always wins. Deleting an imported weigh-in keeps it out.{' '}
+              {s.lastSyncAt ? <b>Last checked {fmtTime(s.lastSyncAt)}{s.lastAdded ? `, last brought in ${s.lastAdded}` : ''}.</b> : null}</>
+          : <>Off. When it's on, ReacTrack reads your weight, and nothing else, from Health Connect, so a smart scale
+              or another app can fill in your weigh-ins. Nothing is written to Health Connect or sent anywhere.</>}
+      </p>
+      {s.problem && (
+        <div className="notice">{HC_PROBLEM[s.problem]}{s.problem === 'failed' && s.error ? ` (${s.error})` : ''}</div>
+      )}
+      {msg && <div className="notice">{msg}</div>}
+      <div className="row-actions">
+        {s.enabled && <button className="secondary" disabled={busy} onClick={() => run(m => m.syncHealthConnect())}>Sync now</button>}
+        {s.problem === 'notInstalled' || s.problem === 'needsUpdate'
+          // A link outside the app opens in Google Play (Capacitor hands it to Android).
+          ? <button className="secondary" onClick={() => { window.location.href = HEALTH_CONNECT_STORE_URL; }}>Open Google Play</button>
+          : <button className="secondary" disabled={busy} onClick={() => run(m => m.openHealthConnectSettings())}>Health Connect settings</button>}
+      </div>
+      <button className="text-btn" disabled={busy} onClick={removeImported}>Remove weigh-ins from Health Connect</button>
     </div>
   );
 }
