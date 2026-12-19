@@ -20,7 +20,7 @@ const g = (key: string, label: string, patterns: (RegExp | string)[], allergenTa
 
 // Bump when the mapping changes: stored products and meals are re-mapped on
 // the next app start (see db.ts).
-export const MAPPING_VERSION = 4;
+export const MAPPING_VERSION = 5;
 
 const PLANT_MILK_SOURCES = 'coconut|almond|oat|soy|soya|rice|cashew|hemp|pea|macadamia|hazelnut|flax|walnut|pistachio|quinoa|nut|plant';
 const NUT_SEED_BUTTERS = 'peanut|cocoa|cacao|shea|nut|almond|cashew|seed|sunflower|apple|soy|soya|sesame|coconut|mango|illipe|kokum|sal|pumpkin|hazelnut|pistachio|macadamia|pecan|walnut';
@@ -87,7 +87,11 @@ export const TRIGGER_GROUPS: TriggerGroup[] = [
   g('corn', 'Corn / maize', ['corn(?:starch|meal|flour)?\\b', 'popcorn', 'maize', 'polenta', 'masa\\b', 'hominy'], undefined),
   g('tomato', 'Tomato', ['tomato'], undefined),
   // Not citric acid: commercial citric acid is made by fermentation, not from citrus.
-  g('citrus', 'Citrus', ['citrus', 'lemon(?!grass)', 'lime\\b', 'orange(?!\\s+colou?r)', 'grapefruit', 'tangerine', 'mandarin', 'clementine', 'yuzu'], undefined),
+  // "Orange" is also a colour: orange-fleshed sweet potatoes, orange bell
+  // peppers and tomatoes, orange roughy (a fish), orange pekoe (a black tea).
+  g('citrus', 'Citrus', ['citrus', 'lemon(?!grass)', 'lime\\b',
+    `(?<!\\b(?:roughy|bell|peppers?|tomato(?:es)?|sweet potato(?:es)?|carrots?|squash|pumpkins?),?\\s)orange(?![\\s-]+(?:colou?r|flesh|fleshed|roughy|pekoe|(?:bell\\s+)?peppers?|tomato|sweet potato|pumpkin)\\b)`,
+    'grapefruit', 'tangerine', 'mandarin', 'clementine', 'yuzu'], undefined),
   g('capsaicin', 'Chili / hot spice', ['chil[ei]', 'chilli', 'cayenne', 'capsicum extract', 'jalape[nñ]', 'hot pepper', 'paprika extract', 'sriracha', 'habanero', 'chipotle'], undefined),
   g('coconut', 'Coconut', ['coconut'], undefined),
   g('oats', 'Oats', ['\\boat', 'avena'], ['en:oats']),

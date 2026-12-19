@@ -49,6 +49,11 @@ const has = (name: string, g: string) => usdaNameGroups(name).includes(g);
   check('root beer has neither', !has('Root beer', 'alcohol') && !has('Root beer', 'gluten'));
   check('ginger ale has no alcohol', !has('Ginger ale', 'alcohol'));
   check('mayonnaise maps to egg', has('Mayonnaise, regular', 'egg'));
+  // "orange" as a colour is not the fruit
+  check('orange-fleshed sweet potato is not citrus', !has('Sweet potatoes, orange flesh, without skin, raw', 'citrus'));
+  check('orange bell pepper is not citrus', !has('Peppers, bell, orange, raw', 'citrus'));
+  check('orange roughy is fish, not citrus', !has('Fish, roughy, orange, raw', 'citrus') && has('Fish, roughy, orange, raw', 'fish'));
+  check('orange juice and marmalade are citrus', has('Orange juice, raw', 'citrus') && has('Marmalade, orange', 'citrus'));
   check('a meat "roll" is not bread', !has('Chicken breast, roll, oven-roasted', 'gluten') && has('Rolls, dinner, plain', 'gluten'));
   check('plain apple maps to nothing', usdaNameGroups('Apples, raw, with skin').every(g => g !== 'gluten' && g !== 'milk' && g !== 'egg'));
 
@@ -332,6 +337,8 @@ const food = (id: string, name: string, extra: Partial<GenericFood> = {}): Gener
   check('a survey cheeseburger carries gluten and milk', !!burger && (burger.groups.gluten ?? 0) > 0 && (burger.groups.milk ?? 0) > 0, burger?.name);
   const roll = foods.find(f => /^Chicken breast.*roll/i.test(f.name));
   check('chicken breast roll is not gluten', !roll || !roll.groups.gluten, roll?.name);
+  const sweetCitrus = foods.filter(f => /sweet potato/i.test(f.name) && f.groups.citrus && !/orange|lemon|lime|citrus/i.test(f.name.replace(/orange flesh/i, '')));
+  check('no bundled sweet potato food is tagged citrus', sweetCitrus.length === 0, sweetCitrus.slice(0, 3).map(f => f.name).join('; '));
   const banana = top('banana');
   check('"banana" finds raw banana first', !!banana && /^Bananas?, raw/i.test(banana.name), banana?.name);
   const t0 = performance.now();
