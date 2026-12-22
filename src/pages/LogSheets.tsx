@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { db, noteUserWrite } from '../db';
-import { CLASS_OF, SYMPTOMS, type SymptomKey, type PortionSize } from '../types';
+import { CLASS_OF, SYMPTOMS, type SymptomKey, type PortionSize, type StoolForm } from '../types';
+import { STOOL_FORMS } from '../lib/stool';
 import { useEats, useKnownAllergies, useNutrition, fmtTime, toLocalInput, fromLocalInput, eatDetail } from '../hooks';
 import { COMMON_ALLERGIES, COMMON_SENSITIVITIES, groupName } from '../lib/allergies';
 import { exposuresForPortion } from '../lib/off';
@@ -47,8 +48,74 @@ const SEVERITY: { v: 1 | 2 | 3; label: string; size: number }[] = [
   { v: 1, label: 'Mild', size: 16 }, { v: 2, label: 'Moderate', size: 28 }, { v: 3, label: 'Severe', size: 42 },
 ];
 
-/** Log a symptom in two or three taps. */
-export function SymptomSheet({ onDone }: { onDone: () => void }) {
+/** Log a symptom, or a bowel movement, in two or three taps. */
+export function SymptomSheet({ onDone, start }: { onDone: () => void; start?: 'symptom' | 'bowel' }) {
+  const [kind, setKind] = useState<'symptom' | 'bowel'>(start ?? 'symptom');
+  return <>
+    <div className="seg" role="tablist" aria-label="What to log">
+      <button role="tab" aria-selected={kind === 'symptom'} className={kind === 'symptom' ? 'sel' : ''}
+        onClick={() => { haptic(); setKind('symptom'); }}>Symptom</button>
+      <button role="tab" aria-selected={kind === 'bowel'} className={kind === 'bowel' ? 'sel' : ''}
+        onClick={() => { haptic(); setKind('bowel'); }}>Bowel movement</button>
+    </div>
+    {kind === 'symptom' ? <SymptomForm onDone={onDone} /> : <BowelForm onDone={onDone} />}
+  </>;
+}
+
+/** Stool form, a rush, and when. Hard and loose ones count as gut symptoms. */
+function BowelForm({ onDone }: { onDone: () => void }) {
+  const [form, setForm] = useState<StoolForm | null>(null);
+  const [urgent, setUrgent] = useState(false);
+  const [when, setWhen] = useState<When>(NOW);
+  const [notes, setNotes] = useState('');
+  const [done, setDone] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
+
+  const save = async () => {
+    if (!form || done) return;
+    const id = await db.bowels.add({
+      timestamp: whenToTime(when), form, ...(urgent ? { urgent: true } : {}),
+      ...(notes.trim() ? { notes: notes.trim() } : {}),
+    });
+    await noteUserWrite();
+    setDone(true);
+    celebrate(btn.current, 'Bowel movement logged', undoAdd('bowels', id));
+    setTimeout(onDone, 750);
+  };
+
+  return (
+    <div>
+      <div className="field-label">What was it like?</div>
+      <div className="stool-list" role="radiogroup" aria-label="Stool form">
+        {STOOL_FORMS.map(f => (
+          <button key={f.form} role="radio" aria-checked={form === f.form}
+            className={`stool-opt ${f.hint}${form === f.form ? ' sel' : ''}`}
+            onClick={() => { haptic(); setForm(f.form); }}>
+            <span className="stool-n">{f.form}</span>
+            <span className="stool-label">{f.label}</span>
+            <span className="stool-hint">{f.hint}</span>
+          </button>
+        ))}
+      </div>
+      <label className="check-row" style={{ marginBottom: 12, minHeight: 44 }}>
+        <input type="checkbox" checked={urgent} onChange={e => setUrgent(e.target.checked)} />
+        <span>Had to rush</span>
+      </label>
+      <WhenPicker label="When?" value={when} onChange={setWhen} />
+      <label className="field">Notes (optional)
+        <input value={notes} onChange={e => setNotes(e.target.value)} placeholder="pain, straining, anything unusual" />
+      </label>
+      <div className="muted small" style={{ marginBottom: 12 }}>
+        Hard (1 and 2) and loose (6 and 7) ones count as gut symptoms when ReacTrack looks for links. Typical ones are kept for your own record.
+      </div>
+      <button ref={btn} className={`primary${done ? ' done' : ''}`} disabled={!form} onClick={save}>
+        {done ? <><span className="check-pop"><Icon name="check" /></span>Logged</> : 'Save bowel movement'}
+      </button>
+    </div>
+  );
+}
+
+function SymptomForm({ onDone }: { onDone: () => void }) {
   const [symptom, setSymptom] = useState<SymptomKey | null>(null);
   const [severity, setSeverity] = useState<1 | 2 | 3>(2);
   const [when, setWhen] = useState<When>(NOW);

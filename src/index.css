@@ -421,6 +421,23 @@ img.prod-img { width: 68px; height: 68px; object-fit: contain; border-radius: 18
 .tile.gi { --tile-c: #c9478a; --tile-shadow: rgba(201, 71, 138, 0.35); }
 .tile.skin { --tile-c: #a1409c; --tile-shadow: rgba(161, 64, 156, 0.35); }
 .tile.neuro { --tile-c: #6f45c9; --tile-shadow: rgba(111, 69, 201, 0.35); }
+/* stool form list: one row per type, hard to loose */
+.stool-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.stool-opt {
+  display: grid; grid-template-columns: 32px 1fr auto; align-items: center; gap: 10px; text-align: left;
+  min-height: 48px; padding: 8px 12px; border-radius: 14px; border: 1px solid var(--border, var(--faint));
+  background: var(--glass); color: var(--text); font: inherit; cursor: pointer;
+  transition: transform 0.2s var(--spring), background 0.2s;
+}
+.stool-opt:active { transform: scale(0.97); }
+.stool-opt .stool-n {
+  width: 28px; height: 28px; border-radius: 14px; display: flex; align-items: center; justify-content: center;
+  font-weight: 700; background: var(--faint);
+}
+.stool-opt .stool-hint { font-size: 0.75rem; color: var(--muted); }
+.stool-opt.sel { background: var(--primary); color: #fff; border-color: transparent; }
+.stool-opt.sel .stool-hint { color: rgba(255, 255, 255, 0.85); }
+.stool-opt.sel .stool-n { background: rgba(255, 255, 255, 0.25); }
 .tile.other { --tile-c: #66658a; --tile-shadow: rgba(102, 101, 138, 0.35); }
 
 .intensity { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px; }

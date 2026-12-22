@@ -1,5 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie';
-import type { Product, EatEvent, ReactionEvent, CheckIn, Recipe } from './types';
+import type { Product, EatEvent, ReactionEvent, CheckIn, Recipe, BowelEvent } from './types';
 import { MAPPING_VERSION } from './lib/triggers';
 import { regroupProduct, exposuresForPortion } from './lib/off';
 import { requestPersistence } from './lib/storage';
@@ -7,6 +7,7 @@ import { ALLERGIES_KEY, ALLERGY_SETUP_KEY, parseAllergies, type KnownAllergy } f
 import { NUTRITION_KEY, isMealNutrients, parseNutritionSettings, type NutritionSettings } from './lib/nutrition';
 import { isRecipe, upgradeFoodMeal } from './lib/foods';
 import { isWeightEntry, type WeightEntry } from './lib/energy';
+import { isBowelEvent } from './lib/stool';
 
 export interface MetaRow { key: string; value: unknown }
 
@@ -18,6 +19,7 @@ export const db = new Dexie('reactrack') as Dexie & {
   meta: EntityTable<MetaRow, 'key'>;
   recipes: EntityTable<Recipe, 'id'>;
   weights: EntityTable<WeightEntry, 'day'>;
+  bowels: EntityTable<BowelEvent, 'id'>;
 };
 
 db.version(1).stores({
@@ -46,6 +48,10 @@ db.version(5).stores({}).upgrade(tx => tx.table('eats').toCollection().modify((e
   const u = upgradeFoodMeal(e);
   if (u !== e) { delete e.quick; e.exposures = u.exposures; }
 }));
+// v6: bowel movements (stool form, urgency).
+db.version(6).stores({
+  bowels: '++id, timestamp',
+});
 
 export async function getMeta<T>(key: string): Promise<T | undefined> {
   return (await db.meta.get(key))?.value as T | undefined;
@@ -119,6 +125,7 @@ export interface ExportBundle {
   nutrition?: NutritionSettings;   // nutrition switch, units and goal (files from before nutrition have none)
   recipes?: Recipe[];              // saved meals and recipes (files from before food search have none)
   weights?: WeightEntry[];         // weigh-ins (files from before the weight log have none)
+  bowels?: BowelEvent[];           // bowel movements (files from before the bowel log have none)
 }
 
 export async function getKnownAllergies(): Promise<KnownAllergy[]> {
@@ -133,15 +140,16 @@ export async function saveKnownAllergies(list: KnownAllergy[]) {
 }
 
 export async function exportAll(): Promise<ExportBundle> {
-  const [products, eats, reactions, checkins, knownAllergies, nutrition, recipes, weights] = await Promise.all([
+  const [products, eats, reactions, checkins, knownAllergies, nutrition, recipes, weights, bowels] = await Promise.all([
     db.products.toArray(), db.eats.toArray(), db.reactions.toArray(), db.checkins.toArray(), getKnownAllergies(),
-    db.meta.get(NUTRITION_KEY), db.recipes.toArray(), db.weights.toArray(),
+    db.meta.get(NUTRITION_KEY), db.recipes.toArray(), db.weights.toArray(), db.bowels.toArray(),
   ]);
   return {
     version: 2, exportedAt: Date.now(), mappingVersion: MAPPING_VERSION, products, eats, reactions, checkins, knownAllergies,
     ...(nutrition ? { nutrition: parseNutritionSettings(nutrition.value) } : {}),
     ...(recipes.length ? { recipes } : {}),
     ...(weights.length ? { weights } : {}),
+    ...(bowels.length ? { bowels } : {}),
   };
 }
 
@@ -177,6 +185,8 @@ export function parseBundle(raw: unknown): ExportBundle {
     throw new Error('Export file has a malformed saved meal');
   if (raw.weights !== undefined && !(Array.isArray(raw.weights) && raw.weights.every(isWeightEntry)))
     throw new Error('Export file has a malformed weigh-in');
+  if (raw.bowels !== undefined && !(Array.isArray(raw.bowels) && raw.bowels.every(isBowelEvent)))
+    throw new Error('Export file has a malformed bowel movement');
   return {
     version: 2,
     exportedAt: isNum(raw.exportedAt) ? raw.exportedAt as number : Date.now(),
@@ -189,15 +199,16 @@ export function parseBundle(raw: unknown): ExportBundle {
     ...(isObj(raw.nutrition) ? { nutrition: parseNutritionSettings(raw.nutrition) } : {}),
     ...(Array.isArray(raw.recipes) && raw.recipes.length ? { recipes: raw.recipes as Recipe[] } : {}),
     ...(Array.isArray(raw.weights) && raw.weights.length ? { weights: raw.weights as WeightEntry[] } : {}),
+    ...(Array.isArray(raw.bowels) && raw.bowels.length ? { bowels: raw.bowels as BowelEvent[] } : {}),
   };
 }
 
 export async function importAll(raw: unknown, mode: 'merge' | 'replace') {
   const bundle = parseBundle(raw);
-  await db.transaction('rw', [db.products, db.eats, db.reactions, db.checkins, db.meta, db.recipes, db.weights], async () => {
+  await db.transaction('rw', [db.products, db.eats, db.reactions, db.checkins, db.meta, db.recipes, db.weights, db.bowels], async () => {
     if (mode === 'replace') {
       await Promise.all([db.products.clear(), db.eats.clear(), db.reactions.clear(), db.checkins.clear(), db.recipes.clear(),
-        db.weights.clear()]);
+        db.weights.clear(), db.bowels.clear()]);
     }
     await db.products.bulkPut(bundle.products);
     // strip ids on merge so autoincrement assigns fresh ones (avoids collisions)
@@ -206,6 +217,9 @@ export async function importAll(raw: unknown, mode: 'merge' | 'replace') {
     await db.eats.bulkPut(eats);
     await db.reactions.bulkPut(reactions);
     await db.checkins.bulkPut(bundle.checkins);
+    if (bundle.bowels) {
+      await db.bowels.bulkPut(mode === 'merge' ? bundle.bowels.map(({ id: _id, ...b }) => b as BowelEvent) : bundle.bowels);
+    }
     if (bundle.recipes) {
       // A merge adds them with fresh ids; meals logged from them keep their own copy of the amounts.
       await db.recipes.bulkPut(mode === 'merge' ? bundle.recipes.map(({ id: _id, ...r }) => r as Recipe) : bundle.recipes);
