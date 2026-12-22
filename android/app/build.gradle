@@ -7,14 +7,36 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+// Version name comes from package.json, so there is one place to change it.
+def appVersionName = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version
+
+// versionCode must go up with every upload to Play. The release workflow sets
+// REACTRACK_VERSION_CODE from its run number; local builds default to 1.
+def appVersionCode = (System.getenv('REACTRACK_VERSION_CODE') ?: '1') as Integer
+
+// Release signing. The upload key never goes in the repo. It comes either from
+// environment variables (the release workflow sets these from repository
+// secrets) or from android/keystore.properties on your own computer, which is
+// ignored by git. See docs/RELEASE.md.
+def keystoreProps = new Properties()
+def keystorePropsFile = rootProject.file('keystore.properties')
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+def signingValue = { String envName, String propName ->
+    System.getenv(envName) ?: keystoreProps.getProperty(propName)
+}
+def uploadStoreFile = signingValue('REACTRACK_UPLOAD_STORE_FILE', 'storeFile')
+def hasUploadKey = uploadStoreFile != null && rootProject.file(uploadStoreFile).exists()
+
 android {
     namespace = "io.github.davidsaccavino.reactrack"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "io.github.davidsaccavino.reactrack"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "0.1.0"
+        versionCode appVersionCode
+        versionName appVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -22,8 +44,23 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (hasUploadKey) {
+            release {
+                storeFile = rootProject.file(uploadStoreFile)
+                storePassword = signingValue('REACTRACK_UPLOAD_STORE_PASSWORD', 'storePassword')
+                keyAlias = signingValue('REACTRACK_UPLOAD_KEY_ALIAS', 'keyAlias')
+                keyPassword = signingValue('REACTRACK_UPLOAD_KEY_PASSWORD', 'keyPassword')
+            }
+        }
+    }
     buildTypes {
         release {
+            // Without an upload key the release build comes out unsigned, which is
+            // fine for checking that it builds; it just can't be installed.
+            if (hasUploadKey) {
+                signingConfig = signingConfigs.release
+            }
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
