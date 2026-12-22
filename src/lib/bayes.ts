@@ -49,6 +49,13 @@ export const BAYES = {
   burn: 100,
   thin: 4,
   slabSd: 2,                  // food effects on the log-odds scale: a trigger can raise the odds 50-fold
+  // The same fit again, with a wider bell curve, gives the samples that scan
+  // chances are read from. Each symptom is put down to one meal, so a meal's
+  // base chance is low (about 5%) and a real trigger's effect sits near the
+  // edge of slabSd: the chances it gives come out several points low. A wider
+  // curve shrinks effects less, but used for "is this food involved" it lets
+  // more chance pairings in, so it is kept to predictions.
+  predictSlabSd: 4,
   covSd: 1.5,
   interceptSd: 3,
   pgTerms: 12,
@@ -148,7 +155,7 @@ function backward(a: Float64Array, n: number, b: Float64Array): Float64Array {
   return x;
 }
 
-export function fitBayes(input: BayesInput, seed = 1): BayesFit {
+export function fitBayes(input: BayesInput, seed = 1, slabSd: number = BAYES.slabSd): BayesFit {
   const { feats, covs, nFeat, nCov, cands } = input;
   const y = Uint8Array.from(input.y);
   const w = input.weight ?? 1;
@@ -181,7 +188,7 @@ export function fitBayes(input: BayesInput, seed = 1): BayesFit {
   const priorPrec = new Float64Array(P);
   priorPrec[0] = 1 / BAYES.interceptSd ** 2;
   for (let c = 1; c < q; c++) priorPrec[c] = 1 / BAYES.covSd ** 2;
-  for (let c = q; c < P; c++) priorPrec[c] = 1 / BAYES.slabSd ** 2;
+  for (let c = q; c < P; c++) priorPrec[c] = 1 / slabSd ** 2;
 
   // Prior on foods, not features: a food is in with the prior chance, and a
   // food that is in has each of its features (any amount, larger amounts) in
