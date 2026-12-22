@@ -8,12 +8,18 @@
 // It keeps each food's name, about ten nutrients per 100 g, USDA's household
 // measures and the trigger groups it maps to, and prints how many survey
 // dishes list a gram weight for every ingredient.
+//
+// It also writes public/foods/usda-micros-v1.json beside it: vitamins and
+// minerals per 100 g for the same foods, with missing values estimated and
+// marked (see src/lib/micros/build.ts), and prints how many came from each.
 
 import { readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { buildFoodFile, datasetFromJson } from '../src/lib/foodBuild';
 import { FOODS_FILE } from '../src/lib/foods';
+import { buildMicroFile } from '../src/lib/micros/build';
+import { MICROS_FILE } from '../src/lib/micros/file';
 
 const args = process.argv.slice(2);
 const outIdx = args.indexOf('--out');
@@ -49,3 +55,15 @@ for (const ex of check.examples) {
 }
 console.log('Foods per trigger group:');
 console.log('  ' + Object.entries(groupCounts).sort((a, b) => b[1] - a[1]).map(([g, n]) => `${g} ${n}`).join(', '));
+
+// vitamins and minerals, in their own file next to the food file
+const micro = buildMicroFile(datasets, file.built);
+const microOut = resolve(dirname(out), '..', MICROS_FILE);
+mkdirSync(dirname(microOut), { recursive: true });
+const microText = JSON.stringify(micro.file);
+writeFileSync(microOut, microText);
+console.log(`Wrote ${microOut}`);
+console.log(`  ${micro.report.foods} foods, ${mb(statSync(microOut).size)} raw, ${mb(gzipSync(microText).length)} gzipped`);
+console.log('Vitamins and minerals: foods with a USDA value / estimated from ingredients / from a similar food / missing');
+for (const [k, r] of Object.entries(micro.report.perNutrient))
+  console.log(`  ${k.padEnd(11)} ${String(r.real).padStart(6)} ${String(r.fromIngredients).padStart(6)} ${String(r.fromSimilar).padStart(6)} ${String(r.missing).padStart(6)}`);

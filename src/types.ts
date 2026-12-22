@@ -35,6 +35,9 @@ export interface Product {
   allergenTags: string[];  // OFF "en:milk" style tags
   traceTags?: string[];    // OFF "may contain" tags (undefined on products cached before they were kept)
   nutriments: Nutriments;
+  // vitamins and minerals per 100 g the label lists on Open Food Facts, in the
+  // units of lib/micros/nutrients.ts (undefined on products cached before they were kept)
+  micros?: Partial<Record<import('./lib/micros/nutrients').FileMicro, number>>;
   ingredientsText?: string; // raw text as printed
   fetchedAt: number;
   source: 'off' | 'manual';

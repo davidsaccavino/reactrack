@@ -1,7 +1,8 @@
 name: USDA food file
 
-# Builds public/foods/usda-foods-v1.json from USDA FoodData Central (public
-# domain) and commits it, with the build report, to the PR's branch. Runs when
+# Builds public/foods/usda-foods-v1.json, and the vitamin and mineral file
+# public/foods/usda-micros-v1.json, from USDA FoodData Central (public
+# domain) and commits them, with the build report, to the PR's branch. Runs when
 # the build script or its rules change (the label patterns in triggers.ts
 # included), or by hand.
 
@@ -13,6 +14,8 @@ on:
       - src/lib/foodBuild.ts
       - src/lib/foodGroups.ts
       - src/lib/triggers.ts
+      - src/lib/micros/build.ts
+      - src/lib/micros/nutrients.ts
   workflow_dispatch:
 
 permissions:
@@ -70,7 +73,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/foods/usda-foods-v1.json scripts/usda-build-report.txt
+          git add public/foods/usda-foods-v1.json public/foods/usda-micros-v1.json scripts/usda-build-report.txt
           if git diff --cached --quiet; then echo "No change"; exit 0; fi
           git commit -m "Build USDA food file (public domain, FoodData Central)"
           git push
