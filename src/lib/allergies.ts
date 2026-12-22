@@ -26,7 +26,7 @@ export const ALLERGY_SETUP_KEY = 'allergySetupDone';
 /** Friendlier names for the setup checklist than the analysis labels. */
 const FRIENDLY: Record<string, string> = {
   milk: 'Milk / dairy (incl. lactose)',
-  gluten: 'Gluten / wheat (incl. celiac)',
+  gluten: 'Gluten / wheat',
   tree_nut: 'Tree nuts',
   shellfish: 'Shellfish',
   fructose: 'Fructose',

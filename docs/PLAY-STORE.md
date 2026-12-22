@@ -62,8 +62,10 @@ sure it is.
 - Make a report to take to your doctor.
 - Your logs stay on your phone. No account, no ads, no tracking.
 
-ReacTrack shows patterns in your own logs. It doesn't diagnose anything and
-isn't a substitute for medical advice.
+ReacTrack shows patterns in your own logs. It is not a medical device and
+does not diagnose, treat, cure or prevent any disease or condition. It isn't a
+substitute for medical advice; talk to your doctor about your symptoms and
+before cutting out whole food groups.
 
 ## Data safety form (suggested answers)
 
@@ -84,10 +86,13 @@ disclosure page before you submit.
 ## Health apps declaration
 
 Play asks health apps to say what they do. ReacTrack is a symptom and food
-diary that shows patterns; it does not diagnose or treat. The doctor report
-names conditions worth asking about, so keep the "doesn't diagnose" wording in
-the listing and the app. Naming conditions could make the app a medical device
-under US FDA rules, so that's worth a look before a wide release.
+diary that shows patterns; it does not diagnose or treat. The app and the
+doctor report name no disease, condition, diagnostic test or diagnostic
+criteria: they describe logged patterns and suggest questions for a doctor.
+Naming conditions could make the app a medical device under US FDA rules, so
+keep new wording to plain patterns, and keep the "not a medical device"
+wording in the listing and the app. A lawyer's read before a wide release is
+still worth having.
 
 ## Health Connect
 
