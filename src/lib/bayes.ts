@@ -26,7 +26,8 @@ export interface BayesInput {
   covs: number[][];           // per row: covariates it has (indices 0..nCov-1, value 1); the intercept is added
   nFeat: number;
   nCov: number;
-  priorInclusion: number;     // prior chance that any one food is in
+  // prior chance that any one food is in: one value for all, or one per food (by groupOf)
+  priorInclusion: number | ArrayLike<number>;
   groupOf?: Int32Array;       // per feature: the food it belongs to (features of one food share one prior chance)
   weight?: number;            // likelihood weight per row (below 1 when rows share symptoms)
   // When given, y is not fixed: each symptom is put down to one of the meals
@@ -192,9 +193,10 @@ export function fitBayes(input: BayesInput, seed = 1): BayesFit {
   const nGroups = Math.max(0, ...groupOf) + 1;
   const members: number[][] = Array.from({ length: nGroups }, () => []);
   groupOf.forEach((g, f) => members[g].push(f));
-  const pi = input.priorInclusion, rho = BAYES.featureGivenFood;
-  const logOddsAlone = members.map(m => {
-    const k = m.length;
+  const piIn = input.priorInclusion, rho = BAYES.featureGivenFood;
+  const piOf = (g: number) => (typeof piIn === 'number' ? piIn : piIn[g]);
+  const logOddsAlone = members.map((m, g) => {
+    const k = m.length, pi = piOf(g);
     const z = 1 - (1 - rho) ** k;
     return Math.log((pi * rho * (1 - rho) ** (k - 1)) / z) - Math.log(1 - pi);
   });
@@ -211,7 +213,7 @@ export function fitBayes(input: BayesInput, seed = 1): BayesFit {
   };
   // log prior of the whole in/out pattern of one food (for swap moves)
   const logPriorGroup = (g: number) => {
-    const m = members[g], k = m.length;
+    const m = members[g], k = m.length, pi = piOf(g);
     let s = 0; for (const f of m) s += gamma_[f];
     if (!s) return Math.log(1 - pi);
     return Math.log(pi) + s * Math.log(rho) + (k - s) * Math.log(1 - rho) - Math.log(1 - (1 - rho) ** k);

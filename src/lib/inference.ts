@@ -61,6 +61,7 @@ import { rateDifference, rateRatio, trendZ } from './stats';
 import { fitBayes } from './bayes';
 import { mealFeatures, riskSamples, chanceAfter, spread } from './predict';
 import { findThreshold } from './threshold';
+import { IMPLAUSIBLE_PRIOR, plausible } from './mechanisms';
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -98,7 +99,8 @@ export const ENGINE = {
   // Suggesting a test for a food eaten alongside a suspect:
   testMinTogether: 3,     // sittings with both
   testTogetherFrac: 0.6,  // ...out of all the times the food was eaten
-  testMaxApart: 4,        // fewer times than this without the suspect, or the logs can already tell
+  testMaxApart: 4,
+  shadowFrac: 0.5,       // a winner whose meals mostly hold a higher-scoring implausible food isn't named        // fewer times than this without the suspect, or the logs can already tell
 };
 
 /** Totals across meals (see loadTotals). */
@@ -621,7 +623,14 @@ function trainCore(
     return m;
   };
 
+  // only pairs with a known mechanism are tested (lib/mechanisms.ts)
+  const plausibleF = SYMPTOM_CLASSES.map(cls => features.map(f => plausible(f.group, cls)));
+  // The same family with every group in it, plausible or not: used only to
+  // check that a plausible winner isn't standing in for an implausible food
+  // it is usually eaten with (see the guard in the rounds below).
+  const allFams = new Map<number, ClassFamily>();
   const buildFamily = (c: number): ClassFamily | null => {
+    allFams.delete(c);
     if (classReactions[c] < ENGINE.minReactions) return null;
     const members = fullMembers(c);
     const lists = new Map<number, number[]>();
@@ -629,16 +638,19 @@ function trainCore(
       if (excluded[c].has(g) || rejected[c].has(g)) continue;
       let l = lists.get(g); if (!l) lists.set(g, (l = [])); l.push(i);
     }
-    const fam: ClassFamily = { c, members, ...splitMembers(members, partly), exposedLists: lists, ...stratify(c, new Set()) };
+    const famAll: ClassFamily = { c, members, ...splitMembers(members, partly), exposedLists: lists, ...stratify(c, new Set()) };
     const found = adjust.filter(a => a.c === c).map(a => a.level);
     for (const [g, l] of lists) {
-      if (l.length < ENGINE.minExposed || comparable(fam, g, known) - l.length < ENGINE.minExposed) { lists.delete(g); continue; }
+      if (l.length < ENGINE.minExposed || comparable(famAll, g, known) - l.length < ENGINE.minExposed) { lists.delete(g); continue; }
       // A food that (almost) only ever comes with a trigger already found
       // can't be told from that trigger's own dose: it stays with it.
       const nested = l.filter(i => found.some(lv => lv[i] >= 2)).length;
       if (found.length && nested >= (1 - ENGINE.aliasFrac) * l.length) lists.delete(g);
     }
-    return lists.size ? fam : null;
+    if (!lists.size) return null;
+    allFams.set(c, famAll);
+    const tested = new Map([...lists].filter(([g]) => plausibleF[c][g]));
+    return tested.size ? { ...famAll, exposedLists: tested } : null;
   };
 
   for (let round = 0, tries = 0; round < ENGINE.maxSuspects && tries < 4 * ENGINE.maxSuspects; round++, tries++) {
@@ -659,6 +671,24 @@ function trainCore(
     }
     const p = (1 + atLeast) / (1 + nShifts);
     if (p > ENGINE.alpha) break;
+
+    // A plausible winner standing in for an implausible food it's mostly eaten
+    // with (granola with sorbitol, followed by hives): the implausible one
+    // scores higher on the same symptoms, so the logs point at it, not the
+    // winner. Name neither; the all-foods model can still show the other.
+    {
+      const { fam: f0, g: g0 } = best;
+      const all = allFams.get(f0.c);
+      const win = f0.exposedLists.get(g0) ?? [];
+      const inWin = new Set(win);
+      let shadowed = false;
+      if (all) for (const [h, z] of zScores(all, obs[f0.c], known)) {
+        if (plausibleF[f0.c][h] || z <= best.z) continue;
+        const both = (all.exposedLists.get(h) ?? []).filter(i => inWin.has(i)).length;
+        if (both >= ENGINE.shadowFrac * win.length) { shadowed = true; break; }
+      }
+      if (shadowed) { rejected[f0.c].add(g0); round--; continue; }
+    }
 
     // Enough meals behind it? Counted as the result card shows them.
     {
@@ -873,7 +903,9 @@ function trainCore(
       if (!cands.length) return;
       const nCov = NT + causeIdx.length;
       const fit = fitBayes({ y, feats, covs, nFeat: cols.length, nCov,
-        priorInclusion: Math.min(0.5, BAYES_PRIOR_FOODS / foodNames.length), groupOf, cands }, 1 + c);
+        // a food with no known route to this kind of symptom starts with a much smaller chance
+        priorInclusion: foodNames.map(g => Math.min(0.5, BAYES_PRIOR_FOODS / foodNames.length) * (plausible(g, cls) ? 1 : IMPLAUSIBLE_PRIOR)),
+        groupOf, cands }, 1 + c);
       const q = 1 + nCov; // intercept + covariates
       // Chance a set of groups is involved: in the model, with its features
       // together raising the odds of symptoms after its meals on average (a
