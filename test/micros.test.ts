@@ -86,6 +86,7 @@ const nut = (number: string, amount: number, unitName: string) => ({ nutrient: {
   check('measured values are not marked', !table.get('13')!.estimated.has('choline'));
   check('report counts sources', report.perNutrient.choline.real === 4 && report.perNutrient.choline.fromIngredients === 1
     && report.perNutrient.choline.fromSimilar === 1 && report.perNutrient.choline.missing === 1, JSON.stringify(report.perNutrient.choline));
+  check('everyday foods counted by the dishes that use them', table.get('10')!.uses === 1 && table.get('11')!.uses === 1 && table.get('12')!.uses === 0);
   check('file lists nutrients and units', file.nutrients.length === FILE_MICROS.length && file.units[FILE_MICROS.indexOf('selenium')] === 'µg');
 }
 
@@ -143,7 +144,7 @@ const FOODS: GenericFood[] = [
   food('11', 'Potatoes, baked, flesh and skin, without salt', { kcal: 93, fiber: 2.2, sodium: 10 }, [['potato medium', 173]]),
   food('12', 'Pretzels, hard, salted', { kcal: 380, sodium: 1300 }, [['oz', 28]], { gluten: 1 }),
 ];
-const micro = (vals: Record<string, number>, est: string[] = []) => ({ per100: vals, estimated: new Set(est) }) as unknown as ReturnType<typeof decodeMicros> extends Map<string, infer V> ? V : never;
+const micro = (vals: Record<string, number>, est: string[] = [], uses = 10) => ({ per100: vals, estimated: new Set(est), uses }) as unknown as ReturnType<typeof decodeMicros> extends Map<string, infer V> ? V : never;
 const TABLE = new Map([
   ['1', micro({ magnesium: 87, potassium: 466, calcium: 136, choline: 19, sodium: 70, vitK: 494 })],
   ['2', micro({ magnesium: 154, potassium: 558, choline: 63, sodium: 17 }, ['choline'])],
@@ -289,6 +290,14 @@ function day(d: number, extra: EatEvent[] = []): EatEvent[] {
   check('magnesium: portion in everyday units', magIdeas?.ideas.find(i => i.food.id === '4')?.portion.unit === 'oz');
   check('suggestion marks foods already eaten', all.some(i => i.food.id === '1' && i.eatsAlready));
   check('suggestPortion skips tiny and huge measures', suggestPortion(food('z', 'Z', { kcal: 1 }, [['tsp', 2], ['RACC', 30], ['cup', 120]]))?.unit === 'cup');
+  const steak = suggestPortion(food('s', 'Beef, round, steak, cooked', { kcal: 1 }, [['steak', 277]]));
+  check('suggestPortion: 3 oz of meat, not a whole steak', steak?.amount === 3 && steak.unit === 'oz' && Math.round(steak.grams) === 85);
+  check('suggestPortion: an ounce of seeds', suggestPortion(FOODS[3])?.amount === 1 && suggestPortion(FOODS[3])?.unit === 'oz');
+  check('an SR food few dishes use is not suggested', !suggestFoods(c, [FOODS[3]], new Map([['4', micro({ magnesium: 592 }, [], 1)]]),
+    { blocked: new Set(), blockText: [], eaten: new Set() }).some(g => g.ideas.length > 0));
+  check('flours and bran are not suggested', !names.some(n => /flour|bran/i.test(n)));
+  check('unsalted and unsweetened foods are not left out', suggestFoods(c, [food('u', 'Nuts, almonds, unsalted, unsweetened', { kcal: 579, fiber: 12 }, [['oz', 28]])],
+    new Map([['u', micro({ magnesium: 270 })]]), { blocked: new Set(), blockText: [], eaten: new Set() }).some(g => g.ideas.length > 0));
 }
 
 // ---------- wording ----------

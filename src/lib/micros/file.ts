@@ -12,14 +12,16 @@ export interface MicroFile {
   releases: string[];
   nutrients: string[];       // FILE_MICROS, as written
   units: string[];
-  // [FoodData Central id, amounts per 100 g (null when unknown), bit k set when amount k is an estimate]
-  foods: [number, (number | null)[], number][];
+  // [FoodData Central id, amounts per 100 g (null when unknown), bit k set when amount k is an estimate,
+  //  how many USDA survey dishes use the food as an ingredient]
+  foods: [number, (number | null)[], number, number?][];
 }
 
 /** One food's amounts per 100 g, and which of them are estimates. */
 export interface FoodMicros {
   per100: Partial<Record<FileMicro, number>>;
   estimated: Set<FileMicro>;
+  uses: number;              // USDA survey dishes that use it as an ingredient (an everyday food has many)
 }
 
 export type MicroTable = Map<string, FoodMicros>;
@@ -28,7 +30,7 @@ export function decodeMicros(file: MicroFile): MicroTable {
   if (!file || file.v !== 1 || !Array.isArray(file.foods)) throw new Error('Unknown micronutrient file');
   const idx = FILE_MICROS.map(k => file.nutrients.indexOf(k));
   const out: MicroTable = new Map();
-  for (const [id, vals, est] of file.foods) {
+  for (const [id, vals, est, uses] of file.foods) {
     const per100: FoodMicros['per100'] = {};
     const estimated = new Set<FileMicro>();
     FILE_MICROS.forEach((k, i) => {
@@ -39,7 +41,7 @@ export function decodeMicros(file: MicroFile): MicroTable {
       per100[k] = v;
       if (est & (1 << j)) estimated.add(k);
     });
-    out.set(String(id), { per100, estimated });
+    out.set(String(id), { per100, estimated, uses: uses ?? 0 });
   }
   return out;
 }

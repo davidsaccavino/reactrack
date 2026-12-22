@@ -80,6 +80,16 @@ export function buildMicroFile(datasets: FdcDataset[], built: string): { file: M
     if (d.kind === 'survey' && f.foodCode != null) byFoodCode.set(String(f.foodCode), f);
   }
 
+  // how many survey dishes use each food as an ingredient: a sign of an everyday food
+  const uses = new Map<number, number>();
+  for (const { f, kind } of all) {
+    if (kind !== 'survey') continue;
+    for (const i of f.inputFoods ?? []) {
+      const sub = i.ingredientCode != null ? byNdb.get(String(i.ingredientCode)) : undefined;
+      if (sub) uses.set(sub.fdcId, (uses.get(sub.fdcId) ?? 0) + 1);
+    }
+  }
+
   // own values, then dishes from their ingredients
   const own = new Map<number, Vals>();
   for (const { f } of all) own.set(f.fdcId, microsOf(f));
@@ -158,7 +168,7 @@ export function buildMicroFile(datasets: FdcDataset[], built: string): { file: M
       else r.missing++;
     });
     report.foods++;
-    foods.push([f.fdcId, v.map(x => (x === null ? null : sig3(x))), est]);
+    foods.push([f.fdcId, v.map(x => (x === null ? null : sig3(x))), est, uses.get(f.fdcId) ?? 0]);
   }
   return {
     file: { v: 1, built, releases: datasets.map(d => d.release), nutrients: [...FILE_MICROS], units: FILE_MICROS.map(k => MICROS[k].unit), foods },

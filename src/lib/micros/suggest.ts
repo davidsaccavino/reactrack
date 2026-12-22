@@ -7,10 +7,13 @@
 import type { ModelState } from '../../types';
 import { MEAL_KEYS, isMealKey } from '../inference';
 import type { KnownAllergy } from '../allergies';
-import type { GenericFood, Portion } from '../foods';
+import { OZ, type GenericFood, type Portion } from '../foods';
 import type { MicroTable } from './file';
 import { PRIORITY, type FileMicro, type MicroKey } from './nutrients';
 import type { Coverage, NutrientCoverage } from './coverage';
+
+/** Survey dishes that must use an SR food before it's suggested. */
+export const MIN_USES = 3;
 
 /** A food's chance of playing a part in symptoms, from the all-foods model, at or above which it's left out. */
 export const BLOCK_CHANCE = 0.4;
@@ -45,28 +48,49 @@ const EXCLUDE = new RegExp([
   'dehydrated', 'freeze-dried', 'powder', 'dry mix', 'mix, dry', 'liver', 'giblets', 'kidneys?\\b(?!.*beans)',
   'brain', 'spleen', 'lungs', 'pancreas', 'thymus', 'tongue', '\\bheart\\b', 'tripe', 'chitterlings', 'frozen dinner',
   'entree', 'whale', '\\bseal\\b', 'walrus', 'caribou', '\\bbear\\b', 'moose', 'beaver', 'oil, fish', 'cod liver',
-  'alaska native', 'navajo', 'hopi', 'apache', 'shoshone', 'plains indians', 'uncooked', 'unprepared', 'imitation',
+  'cloud ears', 'broth', 'fat only', 'separable fat', 'game meat', 'squirrel', '\\blard\\b', 'tallow', 'skin only', 'drippings',
+  'testes', 'sweetbread', 'mechanically separated', '\\bfeet\\b', '\\bhocks?\\b', 'variety meats', 'by-products', 'snout', '\\bblood\\b',
+  'meat extender', 'sun-dried', 'alaska native', 'navajo', 'hopi', 'apache', 'shoshone', 'plains indians', 'uncooked', 'unprepared', 'imitation',
+  '\\bcrude\\b', 'flour', '\\bmeal\\b', 'starch', '\\bgerm\\b', 'vital', 'baking', 'concentrate',
   'syrup', '\\bsweetened', 'with salt', '\\bsalted', 'pickled', 'cured', 'smoked', 'bacon', 'sausage', 'frankfurter',
 ].join('|'), 'i');
 // Raw meat, fish, eggs and dry grains and beans aren't eaten as they are.
 const RAW_HEAD = /^(beef|pork|chicken|turkey|lamb|veal|fish|crustaceans|mollusks|game meat|egg|duck|goose|bison|goat|emu|ostrich|squab|quail|pheasant|rabbit|venison|elk|deer|rice|pasta|noodles|macaroni|spaghetti|wheat|barley|quinoa|millet|buckwheat|bulgur|couscous|wild rice|amaranth|sorghum|teff|spelt|beans|lentils|chickpeas|peas, split|soybeans|cowpeas)\b/i;
+// Branded products in USDA's list are named in capitals ("SILK Light Plain").
+const BRAND = /\b[A-Z]{3,}\b/;
+const MEAT_HEAD = /^(beef|pork|chicken|turkey|lamb|veal|fish|crustaceans|mollusks|game meat|duck|goose|bison|goat|venison|elk)\b/i;
+// Dried foods are concentrated, so a cup of them reads as a huge amount; only dried fruit, nuts and seeds are eaten that way.
+const DRIED = /\bdried\b/i;
+const DRIED_OK = /^(apricots|plums|prunes|raisins|figs|dates|peaches|pears|cranberries|cherries|apples|bananas|mangos?|blueberries|seeds|nuts)\b/i;
 const RAW_WORDS = /\b(raw|dry|mature seeds, raw)\b/i;
 
-/** The portion to suggest: USDA's first household measure of a usual size. */
-export function suggestPortion(food: GenericFood): Portion | null {
-  const usual = (p: Portion) => p.grams >= 20 && p.grams <= 350 && !/^racc$|quantity not specified|^nlea/i.test(p.unit);
-  return food.portions.find(usual) ?? null;
+/** A portion to suggest: `amount` of `unit`, weighing `grams` in all. */
+export interface IdeaPortion { amount: number; unit: string; grams: number }
+
+/**
+ * The portion to suggest: 3 oz of meat or fish, else USDA's first household
+ * measure of a usual size (40 to 250 g), else a smaller measure of at least
+ * 20 g (an ounce of nuts).
+ */
+export function suggestPortion(food: GenericFood): IdeaPortion | null {
+  const ok = (p: Portion) => !/^racc$|quantity not specified|^nlea/i.test(p.unit);
+  if (MEAT_HEAD.test(food.name)) return { amount: 3, unit: 'oz', grams: 3 * OZ };
+  const usual = food.portions.find(p => ok(p) && p.grams >= 40 && p.grams <= 250);
+  if (usual) return { amount: 1, unit: usual.unit, grams: usual.grams };
+  const small = food.portions.find(p => ok(p) && p.grams >= 20 && p.grams < 40);
+  return small ? { amount: 1, unit: small.unit, grams: small.grams } : null;
 }
 
 /** A short everyday name: the first two parts of USDA's ("Beans, black, mature seeds, cooked" -> "Beans, black"). */
 export const shortName = (name: string) => name.split(',').slice(0, 2).map(s => s.trim()).join(', ');
 
-const head = (name: string) => name.split(',')[0].trim().toLowerCase();
+/** The kind of food, for showing one of each: "Mushrooms, portabella" and "Mushroom, white" are both mushrooms. */
+const head = (name: string) => name.split(',')[0].replace(/\(.*?\)/g, '').trim().toLowerCase().replace(/(?:es|s)$/, '');
 
 export interface FoodIdea {
   food: GenericFood;
   name: string;
-  portion: Portion;
+  portion: IdeaPortion;
   share: number;             // share of the reference intake one portion gives
   kcal: number;              // calories in one portion
   alsoHelps: MicroKey[];     // other gaps it gives at least 15% of
@@ -108,11 +132,14 @@ export function suggestFoods(
   const eatenHeads = new Set([...opts.eaten].map(head));
 
   // ordinary foods that are safe for this person to be offered
-  const pool: { food: GenericFood; portion: Portion; kcal: number }[] = [];
+  const pool: { food: GenericFood; portion: IdeaPortion; kcal: number }[] = [];
   for (const food of foods) {
+    // Foundation Foods are USDA's common foods; an SR food counts as everyday when several survey dishes use it
     if (food.source === 'survey') continue;
-    if (EXCLUDE.test(food.name)) continue;
+    if (food.source === 'sr' && (table.get(food.id)?.uses ?? 0) < MIN_USES) continue;
+    if (EXCLUDE.test(food.name) || BRAND.test(food.name)) continue;
     if (RAW_HEAD.test(food.name) && RAW_WORDS.test(food.name)) continue;
+    if (DRIED.test(food.name) && !DRIED_OK.test(food.name)) continue;
     if (Object.keys(food.groups).some(g => opts.blocked.has(g))) continue;
     if (opts.blockText.some(re => re.test(food.name))) continue;
     if ((food.per100.alcohol ?? 0) > 0) continue;
@@ -145,7 +172,11 @@ export function suggestFoods(
         const x = per100(food, table, o.key, true);
         return x !== undefined && x * portion.grams / 100 / o.ref.target! >= 0.15;
       }).map(o => o.key);
-      const score = Math.min(share, 1) * (eatsAlready ? 1.25 : 1) + 0.08 * alsoHelps.length - kcal / 4000;
+      // a good amount in a usual portion, and a lot of it for the calories
+      const perKcal = share / Math.max(kcal, 20) * 100;
+      // Foundation Foods are USDA's set of common, everyday foods; others gain as more dishes use them
+      const common = food.source === 'foundation' ? 0.15 : Math.min(0.15, 0.03 * Math.log2(table.get(food.id)?.uses ?? 1));
+      const score = (Math.min(share, 0.6) + 0.2 * Math.min(perKcal, 1.5)) * (eatsAlready ? 1.25 : 1) + 0.08 * alsoHelps.length + common;
       scored.push({ food, name: shortName(food.name), portion, share, kcal, alsoHelps, eatsAlready, score });
     }
     scored.sort((a, b) => b.score - a.score);

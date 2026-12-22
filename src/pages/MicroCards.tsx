@@ -305,7 +305,7 @@ function Ideas({ ideas, blockedNames, fiberLinked }: { ideas: GapIdeas[]; blocke
             {list.map(i => (
               <li key={i.food.id}>
                 <span>{i.name}</span>
-                <span className="muted"> ({amountText(1, i.portion.unit)}, {Math.round(i.portion.grams)} g)</span>
+                <span className="muted"> ({amountText(i.portion.amount, i.portion.unit)}, {Math.round(i.portion.grams)} g)</span>
                 {': '}about {pct(Math.min(i.share, 9.99))} of your {MICROS[gap.key].label.toLowerCase()}
                 {i.alsoHelps.length > 0 && <span className="muted">, also {i.alsoHelps.map(k => MICROS[k].label.toLowerCase()).join(', ')}</span>}
                 {i.eatsAlready && <span className="badge accent micro-eats">You eat this</span>}
