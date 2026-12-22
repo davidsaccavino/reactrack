@@ -12,6 +12,9 @@ import type { MicroTable } from './file';
 import { PRIORITY, type FileMicro, type MicroKey } from './nutrients';
 import type { Coverage, NutrientCoverage } from './coverage';
 
+/** Least share of the reference intake one portion must give to be worth suggesting. */
+export const MIN_SHARE = 0.15;
+
 /** Survey dishes that must use an SR food before it's suggested. */
 export const MIN_USES = 3;
 
@@ -48,7 +51,7 @@ const EXCLUDE = new RegExp([
   'dehydrated', 'freeze-dried', 'powder', 'dry mix', 'mix, dry', 'liver', 'giblets', 'kidneys?\\b(?!.*beans)',
   'brain', 'spleen', 'lungs', 'pancreas', 'thymus', 'tongue', '\\bheart\\b', 'tripe', 'chitterlings', 'frozen dinner',
   'entree', 'whale', '\\bseal\\b', 'walrus', 'caribou', '\\bbear\\b', 'moose', 'beaver', 'oil, fish', 'cod liver',
-  'cloud ears', 'broth', 'fat only', 'separable fat', 'game meat', 'squirrel', '\\blard\\b', 'tallow', 'skin only', 'drippings',
+  'cloud ears', 'broth', '\\bstock\\b', 'fat only', 'separable fat', 'game meat', 'squirrel', '\\blard\\b', 'tallow', 'skin only', 'drippings',
   'testes', 'sweetbread', 'mechanically separated', '\\bfeet\\b', '\\bhocks?\\b', 'variety meats', 'by-products', 'snout', '\\bblood\\b',
   'meat extender', 'sun-dried', 'alaska native', 'navajo', 'hopi', 'apache', 'shoshone', 'plains indians', 'uncooked', 'unprepared', 'imitation',
   '\\bcrude\\b', 'flour', '\\bmeal\\b', 'starch', '\\bgerm\\b', 'vital', 'baking', 'concentrate',
@@ -166,7 +169,7 @@ export function suggestFoods(
       const v = per100(food, table, gap.key, true);
       if (v === undefined) continue;
       const share = v * portion.grams / 100 / target;
-      if (share < 0.1) continue;
+      if (share < MIN_SHARE) continue;
       const eatsAlready = opts.eaten.has(food.name) || eatenHeads.has(head(food.name));
       const alsoHelps = gaps.filter(o => o.key !== gap.key).filter(o => {
         const x = per100(food, table, o.key, true);

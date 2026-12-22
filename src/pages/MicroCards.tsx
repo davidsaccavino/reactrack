@@ -38,10 +38,13 @@ function useMicroData(settings: NutritionSettings, now: number, model: ModelStat
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    Promise.all([loadFoods(), loadMicros()])
-      .then(([ix, table]) => { if (live) setLists({ ix, table }); })
-      .catch(e => { if (live) setError(e instanceof Error ? e.message : String(e)); });
-    return () => { live = false; };
+    // after the app has settled: the two lists take a moment to read on a slow phone
+    const t = setTimeout(() => {
+      Promise.all([loadFoods(), loadMicros()])
+        .then(([ix, table]) => { if (live) setLists({ ix, table }); })
+        .catch(e => { if (live) setError(e instanceof Error ? e.message : String(e)); });
+    }, 1200);
+    return () => { live = false; clearTimeout(t); };
   }, []);
   const p0 = driProfile(settings, now);
   const profile = useMemo<DriProfile>(() => ({ ...(p0.sex ? { sex: p0.sex } : {}), ...(p0.age !== undefined ? { age: p0.age } : {}) }), [p0.sex, p0.age]);
