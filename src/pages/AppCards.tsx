@@ -7,6 +7,7 @@ import { isNative, platform } from '../lib/platform';
 import { DEFAULT_REMINDER, parseReminder, type ReminderSettings } from '../lib/reminderSchedule';
 import { GLASS_KEY, parseGlassMode, type GlassMode } from '../lib/glass';
 import { AUTO_BACKUP_KEY, parseAutoBackup } from '../lib/autoBackupPlan';
+import { PAYWALL_EVENTS_KEY } from '../lib/paywall/events';
 import { HEALTH_CONNECT_KEY, HEALTH_CONNECT_STORE_URL, parseHealthConnect, type HealthConnectProblem } from '../lib/healthConnect';
 
 const PERSIST_TEXT: Record<PersistState, string> = {
@@ -140,7 +141,7 @@ export function AboutCard() {
   const wipe = async () => {
     if (!confirm('Delete ALL local data? Export first if you want a backup.')) return;
     await Promise.all([db.products.clear(), db.eats.clear(), db.reactions.clear(), db.checkins.clear(),
-      db.recipes.clear(), db.weights.clear(), db.meta.delete('knownAllergies'), db.meta.delete(HEALTH_CONNECT_KEY), forgetBody()]);
+      db.recipes.clear(), db.weights.clear(), db.meta.delete('knownAllergies'), db.meta.delete(HEALTH_CONNECT_KEY), db.meta.delete(PAYWALL_EVENTS_KEY), forgetBody()]);
     setMsg(isNative
       ? 'All data deleted from the app. Automatic backup files in the ReacTrack folder stay until you delete them there.'
       : 'All data deleted.');

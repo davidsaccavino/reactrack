@@ -12,6 +12,8 @@ import {
 import { projectWeight, weeksByPlan } from '../lib/projection';
 import { localDay } from '../lib/vizData';
 import Icon from '../components/Icon';
+import { PlusLocked } from '../components/PlusGate';
+import { usePlus } from '../lib/paywall/usePlus';
 
 const CHART_DAYS = 56;
 
@@ -19,11 +21,14 @@ const CHART_DAYS = 56;
 export function BodySection({ settings, now }: { settings: NutritionSettings; now: number }) {
   const b = useBody(settings, now);
   const [editing, setEditing] = useState(false);
+  // The energy estimate, goal-based target and projection are the calorie
+  // coach, part of Plus in paywall builds. Weigh-ins and the trend stay free.
+  const coach = usePlus().has('coach');
   if (!b) return null;
   const unit = settings.weightUnit;
   return (
     <div>
-      {b.target && <WeekSummary b={b} settings={settings} />}
+      {coach && b.target && <WeekSummary b={b} settings={settings} />}
       <WeighIn unit={unit} today={localDay(now)} last={b.weights[b.weights.length - 1]} />
       <div className="card">
         <div className="body-head">
@@ -41,6 +46,7 @@ export function BodySection({ settings, now }: { settings: NutritionSettings; no
             : 'The line is a weighted trend over the last four weeks, with newer days counting more.'}
         </div>
       </div>
+      {coach ? <>
       <div className="card">
         <div className="muted small">Energy you use a day</div>
         {!settings.body || editing ? (
@@ -65,6 +71,7 @@ export function BodySection({ settings, now }: { settings: NutritionSettings; no
       </div>
       {settings.body && b.weights.length > 0 && <GoalCard settings={settings} b={b} today={localDay(now)} />}
       {b.trend && <ProjectionCard settings={settings} b={b} />}
+      </> : <PlusLocked feature="coach" />}
       {b.weights.length > 0 && <WeighInList weights={b.weights} unit={unit} />}
     </div>
   );

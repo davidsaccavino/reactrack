@@ -793,3 +793,19 @@ html, body { overflow: hidden; height: 100%; }
 .row-actions { display: flex; gap: 10px; }
 .row-actions > * { flex: 1; }
 .week-list { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+
+/* ReacTrack Plus: the price screen and the card in place of a locked feature.
+   Only shown in builds with the paywall switched on. */
+.plus-locked .badge { flex: none; }
+.plus-screen { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+.plus-list { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 10px; font-size: 0.92rem; }
+.plus-list li { display: flex; gap: 10px; align-items: flex-start; }
+.plus-tick { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--primary-soft); color: var(--primary); }
+.plus-list.free .plus-tick { background: var(--faint); color: var(--muted); }
+.plus-plans { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 4px 0 14px; }
+.plus-plan { display: grid; gap: 2px; justify-items: start; text-align: left; padding: 12px 14px; min-height: 44px; border-radius: var(--radius-sm); border: 1.5px solid var(--outline); background: none; color: var(--text); cursor: pointer; }
+.plus-plan b { font-size: 1.2rem; }
+.plus-plan .badge { margin-top: 4px; }
+.plus-plan.sel { border-color: var(--primary); background: var(--primary-soft); box-shadow: inset 0 0 0 1px var(--primary); }
+.plus-plan-name { font-weight: 650; font-size: 0.85rem; color: var(--muted); }
+.plus-foot { display: flex; justify-content: space-between; margin-top: 8px; }

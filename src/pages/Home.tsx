@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import type { ModelState, OtherCause } from '../types';
+import type { Feature } from '../lib/paywall/plan';
 import { CLASS_LABEL, OTHER_CAUSES } from '../types';
 import { useCheckins, useDailyTarget, useEats, useNutrition, useNutritionDays, useReactions } from '../hooks';
 import { FoodDiary, NutritionSettingsCard, NutritionTile } from './NutritionCards';
@@ -23,6 +24,10 @@ import { isNative, platform } from '../lib/platform';
 import { HEALTH_CONNECT_KEY, parseHealthConnect, type HealthConnectSettings } from '../lib/healthConnect';
 import { DEFAULT_REMINDER, parseReminder } from '../lib/reminderSchedule';
 import { GLASS_KEY, parseGlassMode, type GlassMode } from '../lib/glass';
+import PlusGate, { LOCKED_SUMMARY } from '../components/PlusGate';
+import { PAYWALL_ENABLED } from '../lib/paywall/config';
+import { usePlus } from '../lib/paywall/usePlus';
+import { PlusCard } from './PlusScreen';
 import { AUTO_BACKUP_KEY, lastBackupAt, parseAutoBackup } from '../lib/autoBackupPlan';
 
 const DAY = 86400_000;
@@ -37,7 +42,7 @@ export const HOME_PAGE = 1;
 export const PAGE_OF: Record<string, number> = {
   today: 0, diary: 0, weeks: 0, logs: 0,
   results: 2, chances: 2, tests: 2, timing: 2, allergies: 2, foods: 2, report: 2,
-  backup: 3, nutrition: 3, reminder: 3, look: 3, about: 3,
+  backup: 3, nutrition: 3, reminder: 3, look: 3, about: 3, plus: 3,
 };
 
 /** Current time, refreshed every minute so the clock and check-in move on. */
@@ -119,6 +124,7 @@ export function HomePage({ model, allergies, banner, onJump, onLogSymptom, onLog
 }) {
   const d = useData(model, allergies);
   const nutrition = useNutrition();
+  const plus = usePlus();
   if (!d) return null;
   // the strongest link, in the same order as Results
   const ranked = rankLinks(model?.suspects ?? []).map(s => ({ s, r: rateRatio(s.nExposedFollowed, s.nExposed, s.nOtherFollowed, s.nOther) }));
@@ -166,7 +172,7 @@ export function HomePage({ model, allergies, banner, onJump, onLogSymptom, onLog
           sub={d.linked.size ? `groups · ${d.linked.size} linked` : 'food groups'} onClick={() => onJump('foods')} />
         <Tile icon="history" label="Logs" value={String(d.eats.length + d.reactions.length)}
           sub={`${d.eats.length} meals · ${d.reactions.length} symptoms`} onClick={() => onJump('logs')} />
-        <Tile icon="file" label="Doctor report" value={d.empty ? 'Later' : 'Ready'} sub="PDF to share" onClick={() => onJump('report')} />
+        <Tile icon="file" label="Doctor report" value={!plus.has('report') ? 'Plus' : d.empty ? 'Later' : 'Ready'} sub="PDF to share" onClick={() => onJump('report')} />
         <Tile icon={backupLate ? 'alert' : 'save'} tone={backupLate ? 'amber' : undefined} label="Backup"
           value={d.meta.lastExport ? cap(shortDate(d.meta.lastExport, d.now)) : 'Never'}
           sub={d.meta.autoBackup ? 'automatic, last saved' : 'last backup'} onClick={() => onJump('backup')} />
@@ -241,8 +247,10 @@ export function ResultsPage({ model, allergies, onEditAllergies }: {
   model?: ModelState; allergies?: KnownAllergy[]; onEditAllergies: () => void;
 }) {
   const d = useData(model, allergies);
+  const plus = usePlus();
   if (!d) return null;
   const s = summaries(d, model, allergies);
+  const lock = (f: Feature, text: string) => plus.has(f) ? text : LOCKED_SUMMARY;
   return (
     <div className="feed">
       <Topic id="results" icon="sparkle" title="What your logs show" defaultOpen summary={s.results}>
@@ -250,14 +258,14 @@ export function ResultsPage({ model, allergies, onEditAllergies }: {
           : <div className="card muted small">Working it out…</div>}
       </Topic>
       {model?.ready && <>
-        <Topic id="chances" icon="insights" title="How likely each food is" defaultOpen summary={s.chances}>
-          <ChancesCard model={model} />
+        <Topic id="chances" icon="insights" title="How likely each food is" defaultOpen summary={lock('chances', s.chances)}>
+          <PlusGate feature="chances"><ChancesCard model={model} /></PlusGate>
         </Topic>
-        <Topic id="tests" icon="sparkle" title="Tests that would settle it" summary={s.tests}>
-          <GuidedTestsCard model={model} allergies={allergies} />
+        <Topic id="tests" icon="sparkle" title="Tests that would settle it" summary={lock('tests', s.tests)}>
+          <PlusGate feature="tests"><GuidedTestsCard model={model} allergies={allergies} /></PlusGate>
         </Topic>
-        <Topic id="timing" icon="clock" title="When your symptoms start" summary={s.timing}>
-          <TimingCard model={model} />
+        <Topic id="timing" icon="clock" title="When your symptoms start" summary={lock('timing', s.timing)}>
+          <PlusGate feature="timing"><TimingCard model={model} /></PlusGate>
         </Topic>
       </>}
       <Topic id="allergies" icon="shield" tone={d.diagnosed > 0 ? 'red' : undefined} title="Your allergies" defaultOpen summary={s.allergies}>
@@ -269,9 +277,11 @@ export function ResultsPage({ model, allergies, onEditAllergies }: {
             : <div className="muted small">Scan the foods you eat and each ingredient group shows here, sized by how often you have it.</div>}
         </div>
       </Topic>
-      <Topic id="report" icon="file" title="Report for your doctor" summary={s.report}>
-        {model ? <DoctorReportCard model={model} allergies={allergies ?? []} />
-          : <div className="card muted small">Working it out…</div>}
+      <Topic id="report" icon="file" title="Report for your doctor" summary={lock('report', s.report)}>
+        <PlusGate feature="report">
+          {model ? <DoctorReportCard model={model} allergies={allergies ?? []} />
+            : <div className="card muted small">Working it out…</div>}
+        </PlusGate>
       </Topic>
     </div>
   );
@@ -290,6 +300,7 @@ export function DataPage({ model, allergies }: { model?: ModelState; allergies?:
       <Topic id="nutrition" icon="pie" title="Calories and macros" summary={<NutritionSummary />}><NutritionSettingsCard /></Topic>
       {isNative && <Topic id="reminder" icon="bell" title="Check-in reminder" defaultOpen summary={s.reminder}><ReminderCard /></Topic>}
       {platform === 'android' && (hc.enabled || (nutrition?.enabled && !nutrition.hideWeight)) && <Topic id="health-connect" icon="scale" title="Weight from Health Connect" summary={<HealthConnectSummary s={hc} />}><HealthConnectCard /></Topic>}
+      {PAYWALL_ENABLED && <Topic id="plus" icon="sparkle" title="ReacTrack Plus" summary={<PlusSummary />}><PlusCard /></Topic>}
       <Topic id="look" icon="eye" title="Look" defaultOpen summary={s.look}><LookCard /></Topic>
       <Topic id="about" icon="info" title="About and your data" summary={s.about}><AboutCard /></Topic>
     </div>
@@ -305,6 +316,11 @@ function DiarySummary({ settings, now }: { settings: NutritionSettings; now: num
   if (settings.hideCalories) return <>{`${fmtMacro(t?.protein ?? 0)} g protein today`}</>;
   const kcal = t?.kcal ?? 0;
   return <>{target ? `${fmtKcal(kcal)} of ${fmtKcal(target.kcal)} kcal today` : `${fmtKcal(kcal)} kcal today`}</>;
+}
+
+function PlusSummary() {
+  const plus = usePlus();
+  return <>{plus.entitled ? 'On, every feature unlocked' : 'Not subscribed. Logging, scanning and your data stay free.'}</>;
 }
 
 function HealthConnectSummary({ s }: { s: HealthConnectSettings }) {

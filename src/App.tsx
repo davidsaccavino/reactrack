@@ -20,10 +20,14 @@ import { checkInDay } from './lib/checkin';
 import { AUTO_BACKUP_KEY, lastBackupAt, parseAutoBackup } from './lib/autoBackupPlan';
 import { localDay } from './lib/vizData';
 import { useGlassMode } from './lib/glass';
+import PlusScreen from './pages/PlusScreen';
+import { PAYWALL_ENABLED } from './lib/paywall/config';
+import { onOpenPlus, syncEntitlement } from './lib/paywall/usePlus';
+import type { InterestSource } from './lib/paywall/events';
 
-type SheetKey = 'scan' | 'symptom' | 'meal' | 'allergies';
+type SheetKey = 'scan' | 'symptom' | 'meal' | 'allergies' | 'plus';
 const TITLES: Record<SheetKey, string | undefined> = {
-  scan: 'Scan', symptom: 'Log a symptom', meal: 'Log a meal', allergies: undefined,
+  scan: 'Scan', symptom: 'Log a symptom', meal: 'Log a meal', allergies: undefined, plus: undefined,
 };
 
 /**
@@ -46,11 +50,19 @@ export default function App() {
   useBarHeights(topRef, dockRef);
   // Re-derive stored products and meals if the ingredient mapping changed.
   useEffect(() => { ensureMappingCurrent().catch(e => console.error('remap failed', e)); }, []);
-  // Native app: tapping a check-in reminder goes home, where the check-in is.
-  // Its buttons open the symptom or meal sheet, or confirm the day at once.
   const closeRef = useRef(close);
   const openRef = useRef(open);
   useEffect(() => { closeRef.current = close; openRef.current = open; });
+  // Paywall builds only: check the subscription, and open the price screen
+  // when a locked feature asks for it.
+  const [plusSource, setPlusSource] = useState<InterestSource>('menu');
+  useEffect(() => {
+    if (!PAYWALL_ENABLED) return;
+    void syncEntitlement();
+    return onOpenPlus(src => { haptic(); setPlusSource(src); openRef.current('plus'); });
+  }, []);
+  // Native app: tapping a check-in reminder goes home, where the check-in is.
+  // Its buttons open the symptom or meal sheet, or confirm the day at once.
   useEffect(() => {
     if (!isNative) return;
     let off: (() => void) | undefined, cancelled = false;
@@ -137,6 +149,7 @@ export default function App() {
           {sheet === 'symptom' && <SymptomSheet onDone={close} />}
           {sheet === 'meal' && <MealSheet onDone={close} onScan={() => open('scan')} nutrition={!!nutrition?.enabled} />}
           {sheet === 'allergies' && allergies && <AllergySetup initial={allergies} onDone={close} />}
+          {sheet === 'plus' && <PlusScreen source={plusSource} onDone={close} />}
         </Sheet>
       )}
       <Toasts />
