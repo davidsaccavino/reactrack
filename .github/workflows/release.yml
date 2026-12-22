@@ -20,6 +20,11 @@ on:
       - 'capacitor.config.json'
       - '.github/workflows/release.yml'
   workflow_dispatch:
+    inputs:
+      health_connect:
+        description: 'Include Health Connect (needs its Play declaration approved first)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,10 +33,20 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - name: Version code
-        # Goes up by one every run, so every bundle uploaded from here can be
-        # accepted by Play. The +100 leaves room below for hand-made builds.
-        run: echo "REACTRACK_VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_ENV"
+      - name: Version code and Health Connect
+        # Version code goes up by one every run, so every bundle uploaded from
+        # here can be accepted by Play. The +100 leaves room below for hand-made
+        # builds. Health Connect stays out unless the run asks for it: its Play
+        # declaration has to be approved before a build that asks for weight.
+        env:
+          INCLUDE_HC: ${{ inputs.health_connect }}
+        run: |
+          echo "REACTRACK_VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_ENV"
+          if [ "$INCLUDE_HC" = "true" ]; then
+            echo "VITE_HEALTH_CONNECT=on" >> "$GITHUB_ENV"
+          else
+            echo "VITE_HEALTH_CONNECT=off" >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -110,12 +125,19 @@ jobs:
           apk=android/app/build/outputs/apk/release/app-release.apk
           test -f "$apk"
 
-          # Health Connect: only READ_WEIGHT may reach the release manifest too.
+          # Health Connect: with it on, only READ_WEIGHT may reach the release
+          # manifest; with it off, no Health Connect permission at all.
           merged=$(find android/app/build/intermediates -path '*merged_manifest*' -path '*elease*' -name AndroidManifest.xml | head -1)
           echo "Merged manifest: $merged"
-          perms=$(grep -o 'android.permission.health.[A-Z_0-9]*' "$merged" | sort -u)
-          echo "$perms"
-          test "$perms" = "android.permission.health.READ_WEIGHT"
+          perms=$(grep -o 'android.permission.health.[A-Z_0-9]*' "$merged" | sort -u || true)
+          echo "Health Connect ($VITE_HEALTH_CONNECT): ${perms:-no permissions}"
+          if [ "$VITE_HEALTH_CONNECT" = "off" ]; then
+            test -z "$perms"
+            echo "Other Health Connect entries left by the plugin (they ask for nothing):"
+            grep -n -i 'health' "$merged" || true
+          else
+            test "$perms" = "android.permission.health.READ_WEIGHT"
+          fi
 
           # A release build must not be debuggable (Play rejects it).
           if grep -q 'android:debuggable="true"' "$merged"; then
@@ -132,14 +154,14 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: reactrack-release-apk-${{ steps.key.outputs.kind }}-key
+          name: reactrack-release-apk-${{ steps.key.outputs.kind }}-key-hc-${{ env.VITE_HEALTH_CONNECT }}
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         if: steps.key.outputs.kind == 'upload'
         with:
-          name: reactrack-release-bundle
+          name: reactrack-release-bundle-hc-${{ env.VITE_HEALTH_CONNECT }}
           path: android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
 
