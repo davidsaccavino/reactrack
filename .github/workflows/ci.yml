@@ -18,6 +18,12 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Build with the paywall switched on
+        # The paywall is off unless VITE_PAYWALL=on. Build that way too so both
+        # sides of the switch stay buildable.
+        run: npm run build
+        env:
+          VITE_PAYWALL: 'on'
 
   android:
     # Builds the Capacitor Android app (debug build, signed with a throwaway debug key) and
@@ -79,5 +85,20 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: reactrack-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      # A second APK with the paywall switched on, for trying the price screen
+      # and the locked cards. Nothing in it can charge: there is no billing
+      # library, product ID or key in the app.
+      - name: Web build with the paywall switched on
+        run: npm run build && npx cap sync android
+        env:
+          VITE_PAYWALL: 'on'
+      - name: Gradle assembleDebug (paywall on)
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reactrack-debug-apk-paywall-on
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

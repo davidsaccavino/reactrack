@@ -10,6 +10,7 @@ import { computeTarget, type Target } from './lib/target';
 import { localDay } from './lib/vizData';
 import { HEALTH_CONNECT_KEY, addSkipped, parseHealthConnect } from './lib/healthConnect';
 import { ALLERGIES_KEY, ALLERGY_SETUP_KEY, groupName, parseAllergies, suspectedGroups, type KnownAllergy } from './lib/allergies';
+import { usePlusFeature } from './lib/paywall/usePlus';
 
 export function useEats() {
   return useLiveQuery(() => db.eats.orderBy('timestamp').reverse().toArray(), []) ?? undefined;
@@ -98,8 +99,11 @@ export interface DailyTarget { kcal: number; protein?: number; fat?: number; car
 /** Today's calorie target: the adaptive one when a goal is set, else the goal typed in by hand. */
 export function useDailyTarget(settings: NutritionSettings | undefined, now: number): DailyTarget | null | undefined {
   const b = useBody(settings, now);
+  // The adaptive target is the calorie coach (Plus in paywall builds); without
+  // it, the goal typed in by hand is used. The saved goal is kept either way.
+  const coach = usePlusFeature('coach');
   if (!settings) return undefined;
-  if (settings.goal && settings.body && !settings.hideWeight) {
+  if (coach && settings.goal && settings.body && !settings.hideWeight) {
     if (!b) return undefined;
     if (b.target) return { kcal: b.target.kcal, protein: b.target.protein, fat: b.target.fat, carbs: b.target.carbs, adaptive: true };
   }

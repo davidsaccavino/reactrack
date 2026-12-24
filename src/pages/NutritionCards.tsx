@@ -10,6 +10,7 @@ import { localDay } from '../lib/vizData';
 import { celebrate } from '../lib/feel';
 import { undoAdd } from '../lib/checkin';
 import Icon, { PageHead } from '../components/Icon';
+import { usePlusFeature } from '../lib/paywall/usePlus';
 
 const emptyDay = (day: string): DayTotals =>
   ({ day, kcal: 0, protein: 0, fat: 0, carbs: 0, counted: 0, missing: 0, macrosPartial: false, allLogged: false });
@@ -226,6 +227,7 @@ export function QuickAdd({ time, onDone }: { time: () => number; onDone: () => v
 export function NutritionSettingsCard() {
   const s = useNutrition();
   const [goal, setGoal] = useState<string | null>(null);
+  const coach = usePlusFeature('coach');
   if (!s) return null;
   const goalText = goal ?? (s.calorieGoal ? String(s.calorieGoal) : '');
   const saveGoal = () => {
@@ -263,7 +265,7 @@ export function NutritionSettingsCard() {
           Track weight
         </label>
         <p className="muted small">Weigh-ins, the energy estimate and the goal-based target. Off hides them; your weigh-ins stay saved.</p>
-        {s.goal && !s.hideWeight ? (
+        {coach && s.goal && !s.hideWeight ? (
           <p className="muted small">Your daily target comes from your goal in the Body section on Your days.</p>
         ) : <>
         <label className="field">Daily calorie goal (optional)
