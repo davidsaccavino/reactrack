@@ -5,6 +5,7 @@ import { groupsForIngredient, groupsForAllergenTags, GROUP_LABEL } from './trigg
 import { estimateTree, type EstNode, type NodeEstimate, type NutritionPanel } from './massEstimate';
 import { OFF_USER_AGENT } from './appInfo';
 import { isNative } from './platform';
+import { offMicros } from './micros/offMicros';
 
 const OFF_BASE = 'https://world.openfoodfacts.org';
 
@@ -193,6 +194,7 @@ export async function lookupProduct(barcode: string): Promise<Product | null> {
     nutriments,
     fetchedAt: Date.now(),
     source: 'off',
+    micros: offMicros(p.nutriments),
   };
 }
 
