@@ -57,8 +57,8 @@ import { GROUP_LABEL } from './triggers';
 import { exposuresForPortion } from './off';
 import { ADDITIVE_GROUPS, roughOf, upgradeFoodMeal } from './foods';
 import { fmtGrams } from './format';
-import { rateDifference, rateRatio, trendZ } from './stats';
-import { fitBayes } from './bayes';
+import { doseShape, rateDifference, rateRatio } from './stats';
+import { fitBayes, BAYES } from './bayes';
 import { mealFeatures, riskSamples, chanceAfter, spread } from './predict';
 import { findThreshold } from './threshold';
 
@@ -816,9 +816,11 @@ function trainCore(
     });
     const steps = byAmount ?? bySize;
     if (steps) {
+      // "more of it, more often" only when each bar is at least the one before
+      const shape = doseShape(steps, ENGINE.doseTrendZ);
       sus.dose = {
         steps, basis: byAmount ? 'amount' : 'size', ...(byAmount ? { cuts } : {}),
-        rising: trendZ(steps) >= ENGINE.doseTrendZ && steps[2].followed / steps[2].meals > steps[0].followed / steps[0].meals,
+        rising: shape === 'rising', ...(shape === 'top' ? { topOnly: true } : {}),
       };
     }
     const th = findThreshold(scannedMeals.map(i => ({ amount: amount(i), followed: !!fl[i] })), sus.rateOther);
@@ -872,8 +874,13 @@ function trainCore(
       }
       if (!cands.length) return;
       const nCov = NT + causeIdx.length;
-      const fit = fitBayes({ y, feats, covs, nFeat: cols.length, nCov,
-        priorInclusion: Math.min(0.5, BAYES_PRIOR_FOODS / foodNames.length), groupOf, cands }, 1 + c);
+      const input = { y, feats, covs, nFeat: cols.length, nCov,
+        priorInclusion: Math.min(0.5, BAYES_PRIOR_FOODS / foodNames.length), groupOf, cands };
+      // which foods are involved comes from the first fit; how much they
+      // raise the chance (scan chances, guided tests) from the second, which
+      // holds effects back less (see BAYES.predictSlabSd)
+      const fit = fitBayes(input, 1 + c);
+      const sizeFit = fitBayes(input, 1 + c, BAYES.predictSlabSd);
       const q = 1 + nCov; // intercept + covariates
       // Chance a set of groups is involved: in the model, with its features
       // together raising the odds of symptoms after its meals on average (a
@@ -885,28 +892,32 @@ function trainCore(
         const mine = new Set(cols.map((f, j) => (names.includes(features[f].group) ? j : -1)).filter(j => j >= 0));
         const its: { r: number; fs: number[] }[] = [];
         feats.forEach((fs, r) => { const m = fs.filter(j => mine.has(j)); if (m.length) its.push({ r, fs: m }); });
-        let hit = 0, s0 = 0, s1 = 0, n1 = 0;
-        fit.samples.forEach((smp, k) => {
-          // chance of a symptom after one of its meals with the food left out
-          let base0 = 0;
-          for (const { r } of its) base0 += sig(smp[0] + timeEff(smp, r));
-          base0 /= Math.max(1, its.length);
-          s0 += base0;
-          let anyIn = false;
-          for (const j of mine) if (fit.inSample[k][j]) { anyIn = true; break; }
-          if (!anyIn) return;
-          let sum = 0, withIt = 0;
-          for (const { r, fs } of its) {
-            let e = 0; for (const j of fs) e += smp[q + j];
-            sum += e; withIt += sig(smp[0] + timeEff(smp, r) + e);
-          }
-          if (sum > 0) { hit++; s1 += withIt / Math.max(1, its.length); n1++; }
-        });
-        const S = fit.samples.length;
+        const read = (f: typeof fit) => {
+          let hit = 0, s0 = 0, s1 = 0, n1 = 0;
+          f.samples.forEach((smp, k) => {
+            // chance of a symptom after one of its meals with the food left out
+            let base0 = 0;
+            for (const { r } of its) base0 += sig(smp[0] + timeEff(smp, r));
+            base0 /= Math.max(1, its.length);
+            s0 += base0;
+            let anyIn = false;
+            for (const j of mine) if (f.inSample[k][j]) { anyIn = true; break; }
+            if (!anyIn) return;
+            let sum = 0, withIt = 0;
+            for (const { r, fs } of its) {
+              let e = 0; for (const j of fs) e += smp[q + j];
+              sum += e; withIt += sig(smp[0] + timeEff(smp, r) + e);
+            }
+            if (sum > 0) { hit++; s1 += withIt / Math.max(1, its.length); n1++; }
+          });
+          const S = f.samples.length;
+          return { p: hit / S, riskWithout: s0 / S, riskWith: n1 ? s1 / n1 : s0 / S };
+        };
+        const size = read(sizeFit);
         return {
-          p: hit / S,
+          p: read(fit).p,
           // the chance of a symptom of this kind after one of its meals, without it and (if it's involved) with it
-          riskWithout: s0 / S, riskWith: n1 ? s1 / n1 : s0 / S,
+          riskWithout: size.riskWithout, riskWith: size.riskWith,
           mealsPerDay: its.length / Math.max(1, nDays),
         };
       };
@@ -915,8 +926,8 @@ function trainCore(
       // A compact copy of the model for predictions (scan risk, guided tests):
       // the features that were ever in, the time-of-day effect averaged into
       // the base, one row of coefficients per kept sample.
-      const keepCols = cols.map((_, j) => j).filter(j => fit.pip[j] >= 0.02);
-      const samples = fit.samples.map(smp => {
+      const keepCols = cols.map((_, j) => j).filter(j => Math.max(fit.pip[j], sizeFit.pip[j]) >= 0.02);
+      const samples = sizeFit.samples.map(smp => {
         let t = 0; for (let r = 0; r < rows.length; r++) t += timeEff(smp, r);
         return [smp[0] + t / Math.max(1, rows.length), ...keepCols.map(j => smp[q + j])].map(v => Math.round(v * 1000) / 1000);
       });

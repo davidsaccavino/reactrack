@@ -5,6 +5,7 @@ process.env.TZ = 'America/New_York';
 
 import { existsSync, readFileSync } from 'node:fs';
 import {
+  healthConnectBuilt,
   addSkipped, autoSyncDue, availabilityProblem, AUTO_SYNC_MS, parseHealthConnect, planImport, SKIP_KEEP_DAYS,
   type WeightSample,
 } from '../src/lib/healthConnect';
@@ -120,6 +121,17 @@ const TODAY = '2026-12-18';
   check('iOS build leaves out the Health Connect plugin', !ios.includes('@capgo/capacitor-health'));
   const missing = native.filter(d => !ios.includes(d));
   check('iOS build keeps every other plugin (add new ones to ios.includePlugins)', missing.length === 0, missing.join());
+}
+
+// ---------- build switch (VITE_HEALTH_CONNECT=off) ----------
+{
+  check('included when the switch is unset', healthConnectBuilt(undefined) && healthConnectBuilt(''));
+  check('included for anything but off', healthConnectBuilt('on') && healthConnectBuilt('1'));
+  check('left out with off', !healthConnectBuilt('off') && !healthConnectBuilt(' OFF '));
+  const gradle = readFileSync('android/app/build.gradle', 'utf8');
+  check('gradle reads the same switch', gradle.includes("System.getenv('VITE_HEALTH_CONNECT')"));
+  const off = readFileSync('android/app/src/noHealthConnect/AndroidManifest.xml', 'utf8');
+  check('off build removes READ_WEIGHT', /android\.permission\.health\.READ_WEIGHT"\s+tools:node="remove"/.test(off));
 }
 
 // ---------- privacy page ----------

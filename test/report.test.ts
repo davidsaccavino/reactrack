@@ -8,7 +8,9 @@ import type { KnownAllergy } from '../src/lib/allergies';
 import { extractIngredients } from '../src/lib/labelText';
 import { parseIngredientText } from '../src/lib/off';
 import { gutInputs, patternsToDiscuss } from '../src/lib/patterns';
-import type { ReactionEvent } from '../src/types';
+import { groupName } from '../src/lib/allergies';
+import { GROUP_LABEL } from '../src/lib/triggers';
+import type { ModelState, ReactionEvent, Suspect, SymptomClass } from '../src/types';
 
 process.env.TZ = 'UTC';
 
@@ -18,6 +20,9 @@ const check = (name: string, cond: boolean, detail = '') => {
   if (!cond) failures++;
 };
 const latin1 = (b: Uint8Array) => Array.from(b, c => String.fromCharCode(c)).join('');
+// Names of diseases, conditions, diagnostic tests or criteria the app must not show
+// (FDA general wellness: naming them would move the app toward a medical device).
+const CONDITION_WORDS = /celiac|coeliac|\brome\b|\bibs\b|irritable bowel|intoleran|malabsorption|syndrome|disease|disorder|migraine|\bige\b|\bttg\b|breath test|skin prick|consistent with/i;
 
 /** Check the parts of a PDF a viewer relies on: header, objects, xref offsets, trailer. */
 function pdfOk(bytes: Uint8Array): string | null {
@@ -64,8 +69,10 @@ function pdfOk(bytes: Uint8Array): string | null {
   check('report with a milk link is a valid PDF', err === null, err ?? `${bytes.length} bytes`);
   check('report with a link has a second page for patterns', (s.match(/\/Type \/Page\b/g) ?? []).length >= 2);
   check('page 1 points to the patterns page', /Page 2: patterns worth discussing/.test(s));
-  check('patterns page: heading and "does not diagnose" line', /Patterns worth discussing with your doctor/.test(s) && /ReacTrack does not diagnose/.test(s));
-  check('milk pattern: lactose intolerance and milk allergy, breath test', /Lactose intolerance/.test(s) && /milk protein allergy/.test(s) && /breath test for lactose/.test(s));
+  check('patterns page: heading and "does not diagnose" line', /Patterns worth discussing with your doctor/.test(s) && /does not diagnose/.test(s));
+  check('patterns page: not a medical device, talk first before cutting out a food group', /ReacTrack is not a medical device/.test(s) && /Before cutting out a whole food group/.test(s));
+  check('milk pattern: questions for the doctor, no condition or test named', /Worth asking the doctor about/.test(s) && /lactose-free dairy/.test(s)
+    && !CONDITION_WORDS.test(s), (CONDITION_WORDS.exec(s) ?? [''])[0]);
   check('patterns page never states a diagnosis', !/(you have|diagnosed with|likely has|probable)/i.test(s));
   check('report names the suspect', /Milk/.test(s), model.suspects.map(x => x.labels.join('+')).join(', '));
   check('report lists the diagnosed allergy', /Peanut/i.test(s));
@@ -84,7 +91,7 @@ function pdfOk(bytes: Uint8Array): string | null {
       const bytes = buildDoctorReport({ model, eats, reactions, checkins, allergies: [], now: eats[eats.length - 1].timestamp });
       const txt = latin1(bytes), recurring = !!gutInputs(reactions, eats[eats.length - 1].timestamp, eats[0].timestamp);
       check('no link: no food pattern, gut summary only when gut symptoms recur',
-        !/Consistent with/.test(txt) && /Rome IV/.test(txt) === recurring
+        !/Worth asking the doctor/.test(txt) && /Recurring gut symptoms/.test(txt) === recurring && !CONDITION_WORDS.test(txt)
         && (txt.match(/\/Type \/Page\b/g) ?? []).length === (recurring ? 2 : 1), `recurring ${recurring}`);
     }
   }
@@ -94,12 +101,24 @@ function pdfOk(bytes: Uint8Array): string | null {
   const { eats, reactions, checkins } = simulate(7919, { ...BASE, trigger: 'gluten', days: 45 });
   const model = trainModel(eats, reactions, checkins);
   const pt = patternsToDiscuss(model).find(x => x.suspect.groups.includes('gluten'));
-  check('gluten pattern: celiac blood test to ask about', !!pt && pt.tests.some(t => /Celiac blood test/.test(t)), JSON.stringify(pt?.tests));
-  check('gluten pattern: keep eating gluten until tested', !!pt && pt.cautions.some(c => /falsely negative/.test(c)));
-  check('gluten pattern: conditions listed alphabetically, celiac among them', !!pt && pt.conditions.includes('Celiac disease')
-    && pt.conditions.every((c, i, a) => i === 0 || a[i - 1].localeCompare(c) <= 0), JSON.stringify(pt?.conditions));
+  check('gluten pattern: ask whether tests would help before changing what is eaten', !!pt && pt.ask.some(t => /tests would help/.test(t)), JSON.stringify(pt?.ask));
+  check('gluten pattern: keep eating wheat, barley and rye until the doctor has looked', !!pt && pt.cautions.some(c => /Keep eating wheat/.test(c) && /falsely negative/.test(c)));
   const bytes = buildDoctorReport({ model, eats, reactions, checkins, allergies: [], now: eats[eats.length - 1].timestamp });
   check('gluten report is a valid PDF', pdfOk(bytes) === null);
+  check('gluten report names no condition or test', !CONDITION_WORDS.test(latin1(bytes)), (CONDITION_WORDS.exec(latin1(bytes)) ?? [''])[0]);
+}
+{
+  // every food group and symptom kind: the words for the doctor name no condition or test
+  const classes: SymptomClass[] = ['gi', 'skin', 'neuro', 'other'];
+  const suspects = Object.keys(GROUP_LABEL).flatMap(g => classes.map(c =>
+    ({ groups: [g], labels: [GROUP_LABEL[g]], symptomClass: c, minGrams: {} }) as unknown as Suspect));
+  const pts = patternsToDiscuss({ ready: true, suspects } as unknown as ModelState);
+  const words = pts.flatMap(x => [...x.ask, ...x.cautions]);
+  const bad = words.filter(w => CONDITION_WORDS.test(w));
+  check('every pattern: something to ask, and no condition or test named', pts.length === suspects.length && pts.every(x => x.ask.length > 0) && bad.length === 0, bad.join(' | '));
+  const egg = pts.find(x => x.suspect.groups[0] === 'egg' && x.suspect.symptomClass === 'skin');
+  check('skin symptoms after egg: allergist and emergency care', !!egg && egg.ask.some(a => /allergist/.test(a)) && egg.cautions.some(c => /emergency care/.test(c)));
+  check('allergy setup: gluten preset names no condition', !CONDITION_WORDS.test(groupName('gluten')), groupName('gluten'));
 }
 {
   const t0 = Date.UTC(2026, 5, 1, 12);

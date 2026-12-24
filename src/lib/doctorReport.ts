@@ -128,7 +128,7 @@ export function buildDoctorReport(input: ReportInput): Uint8Array<ArrayBuffer> {
 
   const patterns = patternsToDiscuss(model);
   const gut = gutInputs(reactions, now, first);
-  if (patterns.length || gut) para('Page 2: patterns worth discussing with a doctor, and the tests to ask about.', { color: GRAY, gap: 4 });
+  if (patterns.length || gut) para('Page 2: patterns worth discussing with a doctor, and questions to ask.', { color: GRAY, gap: 4 });
 
   // ---- timeline ----
   const nDays = Math.max(7, Math.min(60, Math.ceil((now - first) / DAY) + 1));
@@ -209,19 +209,19 @@ function patternsPages(patterns: Pattern[], gut: GutInputs | null): PdfPage[] {
   p.text(X0, y, 'Patterns worth discussing with your doctor', { size: 16, bold: true });
   p.text(RIGHT, y, 'ReacTrack', { size: 10, bold: true, color: TEAL, align: 'right' });
   y += 18;
-  para('ReacTrack does not diagnose. Each pattern below is a food that symptoms followed more often than chance would explain '
-    + 'in these logs, after allowing for the other foods listed and for time of day. The same pattern fits several conditions, '
-    + 'and only testing can tell them apart. Conditions are listed alphabetically, not by likelihood.', { color: GRAY, gap: 8 });
+  para('ReacTrack is not a medical device and does not diagnose. Each pattern below is a food that symptoms followed more often '
+    + 'than chance would explain in these logs, after allowing for the other foods listed and for time of day. A pattern like this '
+    + 'can have more than one explanation, and only a clinician can say what it means.', { color: GRAY, gap: 2 });
+  para('Before cutting out a whole food group, such as wheat or dairy, talk it over with the doctor.', { color: GRAY, gap: 8 });
 
   for (const pt of patterns) {
     const s = pt.suspect, sym = CLASS_LABEL[s.symptomClass];
     const title = suspectTitle(s.labels, s.groups, s.minGrams);
-    need(70 + 12 * (pt.conditions.length + pt.tests.length) + 24 * pt.cautions.length + (s.groups.length > 1 ? 12 : 0));
+    need(58 + 12 * pt.ask.length + 24 * pt.cautions.length + (s.groups.length > 1 ? 12 : 0));
     para(`${cap(sym)} after ${title}`, { bold: true, size: 10.5, gap: 1 });
     y = rateChart(p, y, `With ${title}`, s.nExposedFollowed, s.nExposed, s.nOtherFollowed, s.nOther, sym);
     if (s.groups.length > 1) para('These were almost always eaten together, so the logs cannot say which one it is.', { size: 9, indent: 10, color: GRAY });
-    list('Consistent with, among other causes:', pt.conditions);
-    list('Worth asking about:', pt.tests);
+    list('Worth asking the doctor about:', pt.ask);
     for (const c of pt.cautions) para(c, { size: 9, bold: true, indent: 10, color: [0.6, 0.1, 0.05] });
     y += 8;
   }
@@ -229,13 +229,13 @@ function patternsPages(patterns: Pattern[], gut: GutInputs | null): PdfPage[] {
   if (gut) {
     need(150);
     y += 4;
-    p.text(X0, y, 'Recurring gut symptoms: what the log shows for the IBS (Rome IV) questions', { size: 11.5, bold: true, color: TEAL });
+    p.text(X0, y, 'Recurring gut symptoms: what the log shows', { size: 11.5, bold: true, color: TEAL });
     y += 4; p.line(X0, y, RIGHT, y, 0.5, 0.75); y += 12;
     const perWeek = (d: number) => (d * 7 / gut.days).toFixed(1);
     para(`Over the last ${gut.days} days, gut symptoms were logged on ${gut.gutDays} days: stomach pain on ${gut.painDays} `
       + `(about ${perWeek(gut.painDays)} days a week), diarrhea on ${gut.diarrheaDays}, constipation on ${gut.constipationDays}, `
       + `bloating on ${gut.bloatingDays}.`, { gap: 3 });
-    if (gut.days < 90) para(`The questions look back 3 months; this log covers ${gut.days} days.`, { color: GRAY, gap: 3 });
+    if (gut.days < 90) para(`The log covers ${gut.days} days, less than 3 months.`, { color: GRAY, gap: 3 });
     list('Not recorded by the app, for the clinician to ask:', NOT_IN_LOGS);
   }
 

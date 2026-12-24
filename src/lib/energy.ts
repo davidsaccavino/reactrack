@@ -172,6 +172,17 @@ export interface Estimate {
   held: boolean;              // the last 28 days have too few fully logged days to move it
   fullDays: number;           // fully logged days in the last 28
   steps: EstimateStep[];
+  /** The filter on `today` (not the weekly step): mass without water, expenditure,
+   *  water swing and usual intake, with their covariance. For projections. */
+  filter: FilterState;
+}
+
+export interface FilterState {
+  mass: number;               // kg, without the day's water swing
+  expenditure: number;        // kcal a day, as logged
+  usual: number;              // kcal a day, usual logged intake
+  /** Variances and covariances of mass, expenditure and usual intake. */
+  cov: { mm: number; ee: number; uu: number; me: number; mu: number; eu: number };
 }
 
 type Mat = number[][];        // 4 x 4: mass, expenditure, water swing, usual intake
@@ -276,6 +287,10 @@ export function estimateExpenditure(
   return {
     kcal: E, sd, low: E - 2 * sd, high: E + 2 * sd, start: startE,
     held: fullIn(today) < MIN_FULL_DAYS, fullDays: fullIn(today), steps,
+    filter: {
+      mass: x[MASS], expenditure: x[EXP], usual: x[USUAL],
+      cov: { mm: P[MASS][MASS], ee: P[EXP][EXP], uu: P[USUAL][USUAL], me: P[MASS][EXP], mu: P[MASS][USUAL], eu: P[EXP][USUAL] },
+    },
   };
 }
 

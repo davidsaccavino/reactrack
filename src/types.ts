@@ -4,10 +4,12 @@ export interface IngredientInfo {
   id: string;            // OFF taxonomy id (e.g. "en:wheat-flour") or slugified text
   text: string;          // display text
   rank: number;          // 0-based position in ingredient list
-  percentEstimate?: number; // OFF-provided percent estimate, if any
+  percentEstimate?: number; // percentage on the label, else OFF's own estimate (shown for reference only)
   massFrac: number;      // final estimated mass fraction (0..1)
   groups: string[];      // canonical trigger-group keys
-  estimateSource: 'off' | 'rank-model';
+  /** What bounded the amount: the label's percentage, the nutrition panel,
+   * Open Food Facts' bounds, or only the order and typical amounts. */
+  estimateSource: 'off' | 'rank-model' | 'label' | 'nutrition';
 }
 
 export interface Nutriments {
@@ -138,7 +140,10 @@ export type PortionSize = 'small' | 'normal' | 'large';
 /** Symptom rate after smaller, middle and larger amounts of a suspect. */
 export interface DoseSteps {
   steps: { meals: number; followed: number }[];  // smaller, middle, larger
-  rising: boolean;            // symptoms clearly more common with more of it
+  rising: boolean;            // symptoms clearly more common with more of it, each bar up from the last
+  // The trend test passed, but only the larger amounts stand out: the two
+  // smaller bars aren't in order, and the larger one is clearly above both.
+  topOnly?: boolean;
   // 'amount': scanned meals split into thirds by grams of the food, at cuts[0]
   // and cuts[1]. 'size': quick logs, by the size the person picked.
   basis?: 'amount' | 'size';
