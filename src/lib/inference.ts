@@ -57,7 +57,7 @@ import { GROUP_LABEL } from './triggers';
 import { exposuresForPortion } from './off';
 import { ADDITIVE_GROUPS, roughOf, upgradeFoodMeal } from './foods';
 import { fmtGrams } from './format';
-import { rateDifference, rateRatio, trendZ } from './stats';
+import { doseShape, rateDifference, rateRatio } from './stats';
 import { fitBayes, BAYES } from './bayes';
 import { mealFeatures, riskSamples, chanceAfter, spread } from './predict';
 import { findThreshold } from './threshold';
@@ -816,9 +816,11 @@ function trainCore(
     });
     const steps = byAmount ?? bySize;
     if (steps) {
+      // "more of it, more often" only when each bar is at least the one before
+      const shape = doseShape(steps, ENGINE.doseTrendZ);
       sus.dose = {
         steps, basis: byAmount ? 'amount' : 'size', ...(byAmount ? { cuts } : {}),
-        rising: trendZ(steps) >= ENGINE.doseTrendZ && steps[2].followed / steps[2].meals > steps[0].followed / steps[0].meals,
+        rising: shape === 'rising', ...(shape === 'top' ? { topOnly: true } : {}),
       };
     }
     const th = findThreshold(scannedMeals.map(i => ({ amount: amount(i), followed: !!fl[i] })), sus.rateOther);

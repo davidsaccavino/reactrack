@@ -691,12 +691,13 @@ html, body { overflow: hidden; height: 100%; }
 .pl-usual { position: absolute; top: -1px; width: 2px; height: 16px; margin-left: -1px; background: var(--text); opacity: 0.55; }
 .pred-row { margin-bottom: 12px; }
 .dose { margin-top: 12px; }
-.dose-bars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; height: 92px; align-items: end; margin-bottom: 6px; }
+.dose-bars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; height: 106px; align-items: end; margin-bottom: 6px; }
 .dose-bars span { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; font-size: 0.75rem; }
 .dose-bars i { display: block; width: 60%; border-radius: 8px 8px 3px 3px; background: var(--outline); transition: height 0.8s var(--ease-out); }
 .dose-bars i.up { background: var(--symptom); }
 .dose-bars b { margin-top: 4px; font-variant-numeric: tabular-nums; }
 .dose-bars em { font-style: normal; color: var(--muted); text-align: center; line-height: 1.2; }
+.dose-bars small { color: var(--muted); font-size: 0.68rem; opacity: 0.85; font-variant-numeric: tabular-nums; }
 .dose-caption { text-align: center; color: var(--muted); margin: -2px 0 6px; }
 .threshold { margin-top: 14px; }
 .th-head { display: flex; align-items: center; gap: 6px; font-weight: 600; margin-bottom: 6px; }

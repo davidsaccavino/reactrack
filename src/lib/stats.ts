@@ -117,6 +117,29 @@ export function rankLinks<T extends LinkCounts>(links: readonly T[]): T[] {
  * Cochran-Armitage test for a trend in proportions across ordered groups
  * (scores 0, 1, 2, ...). Returns z: positive when the share rises.
  */
+/** z for "the last step's rate is above the others' put together" (pooled two-proportion test). */
+export function topVsRestZ(steps: { meals: number; followed: number }[]): number {
+  const top = steps[steps.length - 1];
+  const rest = steps.slice(0, -1).reduce((a, s) => ({ meals: a.meals + s.meals, followed: a.followed + s.followed }), { meals: 0, followed: 0 });
+  const n = top.meals + rest.meals, k = top.followed + rest.followed;
+  if (!top.meals || !rest.meals || k === 0 || k === n) return 0;
+  const p = k / n, se = Math.sqrt(p * (1 - p) * (1 / top.meals + 1 / rest.meals));
+  return (top.followed / top.meals - rest.followed / rest.meals) / se;
+}
+
+/**
+ * What the amount bars show: 'rising' when the trend test passes and each bar
+ * is at least the one before; 'top' when the trend test passes but only the
+ * top bar stands out (it is above both others and clearly above them pooled);
+ * nothing otherwise.
+ */
+export function doseShape(steps: { meals: number; followed: number }[], z: number): 'rising' | 'top' | undefined {
+  const r = steps.map(st => st.followed / st.meals);
+  if (!(trendZ(steps) >= z && r[2] > r[0])) return undefined;
+  if (r[0] <= r[1] && r[1] <= r[2]) return 'rising';
+  return r[2] > r[1] && topVsRestZ(steps) >= z ? 'top' : undefined;
+}
+
 export function trendZ(steps: { meals: number; followed: number }[]): number {
   const N = steps.reduce((a, s) => a + s.meals, 0), K = steps.reduce((a, s) => a + s.followed, 0);
   if (!N || K === 0 || K === N) return 0;

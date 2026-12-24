@@ -135,7 +135,10 @@ export type PortionSize = 'small' | 'normal' | 'large';
 /** Symptom rate after smaller, middle and larger amounts of a suspect. */
 export interface DoseSteps {
   steps: { meals: number; followed: number }[];  // smaller, middle, larger
-  rising: boolean;            // symptoms clearly more common with more of it
+  rising: boolean;            // symptoms clearly more common with more of it, each bar up from the last
+  // The trend test passed, but only the larger amounts stand out: the two
+  // smaller bars aren't in order, and the larger one is clearly above both.
+  topOnly?: boolean;
   // 'amount': scanned meals split into thirds by grams of the food, at cuts[0]
   // and cuts[1]. 'size': quick logs, by the size the person picked.
   basis?: 'amount' | 'size';
