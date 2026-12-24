@@ -19,17 +19,18 @@ const check = (name: string, cond: boolean, detail = '') => {
   const missing = [...TRIGGER_GROUPS.map(t => t.key), ...Object.values(MEAL_KEYS), ...Object.values(LOAD_KEYS)]
     .filter(k => !MECHANISMS[k]);
   check('every group, meal pattern and daily total is in the map', missing.length === 0, missing.join(', '));
-  check('FODMAPs: gut only', ['fructose', 'polyols', 'fructans', 'gos_legumes', 'garlic', 'onion']
-    .every(g => plausible(g, 'gi') && !plausible(g, 'skin') && !plausible(g, 'neuro')));
+  check('FODMAPs: gut and fatigue, not skin', ['fructose', 'polyols', 'fructans', 'gos_legumes', 'lactose']
+    .every(g => plausible(g, 'gi') && plausible(g, 'neuro') && !plausible(g, 'skin')));
   check('allergens: gut and skin', ['milk', 'egg', 'peanut', 'shellfish'].every(g => plausible(g, 'gi') && plausible(g, 'skin')));
   check('histamine: every kind', plausible('histamine', 'gi') && plausible('histamine', 'skin') && plausible('histamine', 'neuro'));
   check('caffeine: gut and headache, not skin', plausible('caffeine', 'neuro') && plausible('caffeine', 'gi') && !plausible('caffeine', 'skin'));
-  check('high-fat meals: gut only', plausible('meal:fat', 'gi') && !plausible('meal:fat', 'neuro'));
+  check('high-fat meals: gut and fatigue, not skin', plausible('meal:fat', 'gi') && plausible('meal:fat', 'neuro') && !plausible('meal:fat', 'skin'));
+  check('high-fiber meals: gut only', plausible('meal:fiber', 'gi') && !plausible('meal:fiber', 'neuro'));
   check('"other symptoms" open to everything', plausible('polyols', 'other') && plausible('meal:fat', 'other'));
   check('an unknown group is open (fail open)', plausible('something_new', 'skin'));
 }
 
-// ---------- the engine: a plausible pair is found, an implausible one isn't named ----------
+// ---------- the engine: a pair on the map is found, and so is a strong one off it ----------
 function run(seed: number, symptom: SymptomKey) {
   const r = mulberry(seed);
   const menus = [{ polyols: 6, gluten: 30 }, { gluten: 40 }, { corn: 25 }, { polyols: 8 }, { soy: 8, gluten: 15 }, { corn: 30, milk: 5 }];
@@ -52,11 +53,12 @@ function run(seed: number, symptom: SymptomKey) {
   check('sugar alcohols followed by bloating: found', gut.suspects.some(s => s.groups.includes('polyols') && s.symptomClass === 'gi'),
     gut.suspects.map(s => `${s.labels.join('+')} (${s.symptomClass})`).join(', '));
   const skin = run(5, 'hives');
-  check('sugar alcohols followed by hives: not named by the chance check', !skin.suspects.some(s => s.groups.includes('polyols')),
+  check('sugar alcohols followed by hives (off the map): still found', skin.suspects.some(s => s.groups.includes('polyols') && s.symptomClass === 'skin'),
     skin.suspects.map(s => `${s.labels.join('+')} (${s.symptomClass})`).join(', '));
-  check('...and no other food blamed in its place', skin.suspects.length === 0);
+  check('...and no food eaten with them blamed in their place', !skin.suspects.some(s => !s.groups.includes('polyols')),
+    skin.suspects.map(s => `${s.labels.join('+')} (${s.symptomClass})`).join(', '));
   const chance = skin.likelihoods?.find(l => l.symptomClass === 'skin')?.foods.find(f => f.group === 'polyols')?.p ?? 0;
-  check('...but the all-foods model can still see it when the logs insist', chance > 0.5, `chance ${Math.round(chance * 100)}%`);
+  check('...and the all-foods model gives them a high chance', chance > 0.5, `chance ${Math.round(chance * 100)}%`);
 }
 
 console.log(failures === 0 ? '\nALL TESTS PASSED' : `\n${failures} FAILURES`);

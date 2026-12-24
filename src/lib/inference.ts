@@ -99,8 +99,12 @@ export const ENGINE = {
   // Suggesting a test for a food eaten alongside a suspect:
   testMinTogether: 3,     // sittings with both
   testTogetherFrac: 0.6,  // ...out of all the times the food was eaten
-  testMaxApart: 4,
-  shadowFrac: 0.5,       // a winner whose meals mostly hold a higher-scoring implausible food isn't named        // fewer times than this without the suspect, or the logs can already tell
+  testMaxApart: 4,        // fewer times than this without the suspect, or the logs can already tell
+  // Links with no known mechanism (lib/mechanisms.ts) are tested too, but
+  // their score is lowered by this much (in z units) in the chance check, in
+  // the real logs and every day shift alike, so the check stays fair.
+  offMapPenalty: 0.5,
+  shadowFrac: 0.5,        // a winner whose meals mostly hold a better-scoring off-map food isn't named
 };
 
 /** Totals across meals (see loadTotals). */
@@ -623,14 +627,10 @@ function trainCore(
     return m;
   };
 
-  // only pairs with a known mechanism are tested (lib/mechanisms.ts)
+  // pairs with no known mechanism (lib/mechanisms.ts) score a little lower
   const plausibleF = SYMPTOM_CLASSES.map(cls => features.map(f => plausible(f.group, cls)));
-  // The same family with every group in it, plausible or not: used only to
-  // check that a plausible winner isn't standing in for an implausible food
-  // it is usually eaten with (see the guard in the rounds below).
-  const allFams = new Map<number, ClassFamily>();
+  const score = (c: number, g: number, z: number) => (plausibleF[c][g] ? z : z - ENGINE.offMapPenalty);
   const buildFamily = (c: number): ClassFamily | null => {
-    allFams.delete(c);
     if (classReactions[c] < ENGINE.minReactions) return null;
     const members = fullMembers(c);
     const lists = new Map<number, number[]>();
@@ -638,53 +638,55 @@ function trainCore(
       if (excluded[c].has(g) || rejected[c].has(g)) continue;
       let l = lists.get(g); if (!l) lists.set(g, (l = [])); l.push(i);
     }
-    const famAll: ClassFamily = { c, members, ...splitMembers(members, partly), exposedLists: lists, ...stratify(c, new Set()) };
+    const fam: ClassFamily = { c, members, ...splitMembers(members, partly), exposedLists: lists, ...stratify(c, new Set()) };
     const found = adjust.filter(a => a.c === c).map(a => a.level);
     for (const [g, l] of lists) {
-      if (l.length < ENGINE.minExposed || comparable(famAll, g, known) - l.length < ENGINE.minExposed) { lists.delete(g); continue; }
+      if (l.length < ENGINE.minExposed || comparable(fam, g, known) - l.length < ENGINE.minExposed) { lists.delete(g); continue; }
       // A food that (almost) only ever comes with a trigger already found
       // can't be told from that trigger's own dose: it stays with it.
       const nested = l.filter(i => found.some(lv => lv[i] >= 2)).length;
       if (found.length && nested >= (1 - ENGINE.aliasFrac) * l.length) lists.delete(g);
     }
-    if (!lists.size) return null;
-    allFams.set(c, famAll);
-    const tested = new Map([...lists].filter(([g]) => plausibleF[c][g]));
-    return tested.size ? { ...famAll, exposedLists: tested } : null;
+    return lists.size ? fam : null;
   };
 
   for (let round = 0, tries = 0; round < ENGINE.maxSuspects && tries < 4 * ENGINE.maxSuspects; round++, tries++) {
     const fams = SYMPTOM_CLASSES.map((_, c) => buildFamily(c)).filter((f): f is ClassFamily => !!f);
     if (!fams.length) break;
 
-    let best: { fam: ClassFamily; g: number; z: number } | null = null;
-    for (const fam of fams) for (const [g, z] of zScores(fam, obs[fam.c], known)) {
-      if (!best || z > best.z) best = { fam, g, z };
+    let best: { fam: ClassFamily; g: number; z: number; s: number } | null = null;
+    const zObs = new Map<number, Map<number, number>>();
+    for (const fam of fams) {
+      const zs = zScores(fam, obs[fam.c], known);
+      zObs.set(fam.c, zs);
+      for (const [g, z] of zs) {
+        const sc = score(fam.c, g, z);
+        if (!best || sc > best.s) best = { fam, g, z, s: sc };
+      }
     }
-    if (!best || !(best.z > 0)) break;
+    if (!best || !(best.s > 0)) break;
 
     let atLeast = 0;
     for (const nc of nullCredits) {
       let mx = -Infinity;
-      for (const fam of fams) for (const z of zScores(fam, nc[fam.c], known).values()) if (z > mx) mx = z;
-      if (mx >= best.z) atLeast++;
+      for (const fam of fams) for (const [g, z] of zScores(fam, nc[fam.c], known)) { const sc = score(fam.c, g, z); if (sc > mx) mx = sc; }
+      if (mx >= best.s) atLeast++;
     }
     const p = (1 + atLeast) / (1 + nShifts);
     if (p > ENGINE.alpha) break;
 
-    // A plausible winner standing in for an implausible food it's mostly eaten
-    // with (granola with sorbitol, followed by hives): the implausible one
-    // scores higher on the same symptoms, so the logs point at it, not the
-    // winner. Name neither; the all-foods model can still show the other.
+    // A plausible winner standing in for an off-map food it's mostly eaten
+    // with (granola with sorbitol, followed by hives): the off-map one fits
+    // the same symptoms better before its penalty, so the logs point at it.
+    // Set the winner aside; the off-map food is judged on its own score next.
     {
       const { fam: f0, g: g0 } = best;
-      const all = allFams.get(f0.c);
       const win = f0.exposedLists.get(g0) ?? [];
       const inWin = new Set(win);
       let shadowed = false;
-      if (all) for (const [h, z] of zScores(all, obs[f0.c], known)) {
+      for (const [h, z] of zObs.get(f0.c) ?? []) {
         if (plausibleF[f0.c][h] || z <= best.z) continue;
-        const both = (all.exposedLists.get(h) ?? []).filter(i => inWin.has(i)).length;
+        const both = (f0.exposedLists.get(h) ?? []).filter(i => inWin.has(i)).length;
         if (both >= ENGINE.shadowFrac * win.length) { shadowed = true; break; }
       }
       if (shadowed) { rejected[f0.c].add(g0); round--; continue; }
