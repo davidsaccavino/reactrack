@@ -367,7 +367,8 @@ function Welcome({ onScan, onLogMeal, onLogSymptom }: { onScan: () => void; onLo
 // others, meals are compared with meals on days like it.
 const CAUSE_LABEL: Record<OtherCause, string> = {
   poor_sleep: 'Slept badly', alcohol: 'Had alcohol', pain_reliever: 'Took a pain reliever',
-  hard_exercise: 'Hard workout', illness: 'Felt ill (cold, bug)',
+  hard_exercise: 'Hard workout', stress: 'Stressful day', period: 'On my period',
+  new_medicine: 'New medicine or supplement', illness: 'Felt ill (cold, bug)',
 };
 
 /** End-of-day check-in. A day only counts as a day without symptoms once

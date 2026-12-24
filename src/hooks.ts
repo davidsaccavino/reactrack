@@ -9,6 +9,7 @@ import { dayNumber, estimateExpenditure, fullDayIntake, weightTrend, type Estima
 import { computeTarget, type Target } from './lib/target';
 import { localDay } from './lib/vizData';
 import { HEALTH_CONNECT_KEY, addSkipped, parseHealthConnect } from './lib/healthConnect';
+import { engineReactions } from './lib/stool';
 import { ALLERGIES_KEY, ALLERGY_SETUP_KEY, groupName, parseAllergies, suspectedGroups, type KnownAllergy } from './lib/allergies';
 
 export function useEats() {
@@ -16,6 +17,10 @@ export function useEats() {
 }
 export function useReactions() {
   return useLiveQuery(() => db.reactions.orderBy('timestamp').reverse().toArray(), []) ?? undefined;
+}
+
+export function useBowels() {
+  return useLiveQuery(() => db.bowels.orderBy('timestamp').reverse().toArray(), []) ?? undefined;
 }
 
 export function useCheckins() {
@@ -158,6 +163,7 @@ function train(eats: EatEvent[], reactions: ReactionEvent[], checkins: CheckIn[]
 export function useModel(): ModelState | undefined {
   const eats = useEats();
   const reactions = useReactions();
+  const bowels = useBowels();
   const checkins = useCheckins();
   const products = useProducts();
   const nutritionOn = useNutrition()?.enabled;
@@ -166,16 +172,17 @@ export function useModel(): ModelState | undefined {
   const [model, setModel] = useState<ModelState | undefined>();
   const gen = useRef(0);
   useEffect(() => {
-    if (!eats || !reactions || !checkins || !products || checkKey === undefined) return;
+    if (!eats || !reactions || !bowels || !checkins || !products || checkKey === undefined) return;
     const mine = ++gen.current;
     // short debounce: a quick run of edits retrains once
     const t = setTimeout(() => {
       // meal patterns (calories and macros) only for people who track nutrition
-      train(engineMeals(eats, products, !!nutritionOn), reactions, checkins, checkKey ? checkKey.split(',') : [])
+      // hard and loose stools count as gut symptoms beside the logged ones
+      train(engineMeals(eats, products, !!nutritionOn), engineReactions(reactions, bowels), checkins, checkKey ? checkKey.split(',') : [])
         .then(m => { if (gen.current === mine) setModel(m); });
     }, 150);
     return () => clearTimeout(t);
-  }, [eats, reactions, checkins, products, nutritionOn, checkKey]);
+  }, [eats, reactions, bowels, checkins, products, nutritionOn, checkKey]);
   return model;
 }
 

@@ -156,8 +156,26 @@ export interface CheckIn {
   allFood?: boolean;
 }
 
-export type OtherCause = 'poor_sleep' | 'alcohol' | 'pain_reliever' | 'hard_exercise' | 'illness';
-export const OTHER_CAUSES: OtherCause[] = ['poor_sleep', 'alcohol', 'pain_reliever', 'hard_exercise', 'illness'];
+export type OtherCause = 'poor_sleep' | 'alcohol' | 'pain_reliever' | 'hard_exercise' | 'stress' | 'period'
+  | 'new_medicine' | 'illness';
+// Stress, a period and a new medicine or supplement are newer: check-ins from
+// before them simply never have them. Illness stays last (it's the one that
+// leaves the day out rather than comparing it like for like).
+export const OTHER_CAUSES: OtherCause[] = ['poor_sleep', 'alcohol', 'pain_reliever', 'hard_exercise', 'stress', 'period',
+  'new_medicine', 'illness'];
+
+/** Stool form on the 7-type scale clinicians use (1 hardest, 7 watery). */
+export type StoolForm = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+/** A bowel movement. Not a symptom in itself: hard (1-2) and loose (6-7)
+ * ones are read by the engine as constipation and diarrhea (lib/stool.ts). */
+export interface BowelEvent {
+  id?: number;
+  timestamp: number;   // ms epoch
+  form: StoolForm;
+  urgent?: boolean;    // had to rush
+  notes?: string;
+}
 
 export type SymptomKey =
   | 'bloating' | 'gas' | 'stomach_pain' | 'nausea' | 'reflux'

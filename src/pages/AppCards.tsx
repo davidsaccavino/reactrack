@@ -140,7 +140,7 @@ export function AboutCard() {
   const wipe = async () => {
     if (!confirm('Delete ALL local data? Export first if you want a backup.')) return;
     await Promise.all([db.products.clear(), db.eats.clear(), db.reactions.clear(), db.checkins.clear(),
-      db.recipes.clear(), db.weights.clear(), db.meta.delete('knownAllergies'), db.meta.delete(HEALTH_CONNECT_KEY), forgetBody()]);
+      db.recipes.clear(), db.weights.clear(), db.bowels.clear(), db.meta.delete('knownAllergies'), db.meta.delete(HEALTH_CONNECT_KEY), forgetBody()]);
     setMsg(isNative
       ? 'All data deleted from the app. Automatic backup files in the ReacTrack folder stay until you delete them there.'
       : 'All data deleted.');

@@ -29,7 +29,7 @@ export async function checkInDay(day: string, causes?: OtherCause[], allFood?: b
 }
 
 /** Undo for a row the person just added: delete it again. */
-export function undoAdd(table: 'eats' | 'reactions', id: number | undefined) {
+export function undoAdd(table: 'eats' | 'reactions' | 'bowels', id: number | undefined) {
   return async () => {
     if (id == null) return;
     await db.table(table).delete(id);
