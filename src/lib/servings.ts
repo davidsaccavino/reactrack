@@ -2,7 +2,7 @@
 // foods with no everyday measure (MSG, sweeteners, additives), servings of
 // the product the person eats it in most.
 
-import type { EatEvent } from '../types';
+import type { DoseSteps, EatEvent } from '../types';
 
 export interface ServingUnit {
   one: string;        // "egg"
@@ -58,13 +58,20 @@ const STEPS: [number, string][] = [
   [3, '3'], [4, '4'], [5, '5'], [6, '6'], [8, '8'], [10, '10'], [12, '12'], [15, '15'], [20, '20'],
 ];
 
+/** The easy number nearest to `v` units, or nothing outside ¼ to 25. */
+function nearestStep(v: number): [number, string] | undefined {
+  if (v < 0.19 || v > 25) return undefined;
+  let best = STEPS[0];
+  for (const s of STEPS) if (Math.abs(Math.log(s[0] / v)) < Math.abs(Math.log(best[0] / v))) best = s;
+  return best;
+}
+
 /** "½ egg", "2 cups of milk", "1 serving of Nacho Chips". Rounded to an easy number. */
 export function everyday(grams: number, unit: ServingUnit): string {
   const v = grams / unit.grams;
   if (v < 0.19) return `a little (under ¼ ${unit.one})`;
   if (v > 25) return `${Math.round(v)} ${unit.many}`;
-  let best = STEPS[0];
-  for (const s of STEPS) if (Math.abs(Math.log(s[0] / v)) < Math.abs(Math.log(best[0] / v))) best = s;
+  const best = nearestStep(v)!;
   return `${best[1]} ${best[0] > 1 ? unit.many : unit.one}`;
 }
 
@@ -75,12 +82,65 @@ export function count(grams: number, unit: ServingUnit): string {
   return everyday(grams, unit).replace(` ${unit.many}`, '').replace(` ${unit.one}`, '');
 }
 
-/** Labels for the three amount bars ("Up to ½", "½ to 1", "Over 1"), with what they count. */
+/** Two amounts (in units, a < b) as decimals, with just enough places to tell them apart. */
+function apart(a: number, b: number): [string, string] {
+  for (let p = 2; p <= 5; p++) {
+    const x = +a.toPrecision(p), y = +b.toPrecision(p);
+    if (x !== y) return [String(x), String(y)];
+  }
+  return [String(a), String(b)];
+}
+
+/**
+ * Labels for the three amount bars, with what they count. The bars hold meals
+ * with at most cuts[0], over cuts[0] up to cuts[1], and over cuts[1] (ties go
+ * to the lower bar). The labels are easy numbers ("Up to ½", "½ to 1",
+ * "Over 1"), and never read as the same range twice: when both cuts round to
+ * the same number, they say which side of it each bar is on ("Less than 1",
+ * "About 1", "More than 1") if that is true, and otherwise give the cuts as
+ * decimals.
+ */
 export function thirdsLabels(cuts: [number, number], unit: ServingUnit): { labels: [string, string, string]; caption: string } {
+  const caption = `Amount per meal, in ${unit.many}`;
+  const v0 = cuts[0] / unit.grams, v1 = cuts[1] / unit.grams;
   const a = count(cuts[0], unit), b = count(cuts[1], unit);
-  const low = a.startsWith('Under') ? a : `Up to ${a}`;
-  const mid = a === b ? `About ${b}` : a.startsWith('Under') ? `Up to ${b}` : `${a} to ${b}`;
-  return { labels: [low, mid, `Over ${b}`], caption: `Amount per meal, in ${unit.many}` };
+  const lowUnder = a.startsWith('Under');
+  const from = lowUnder ? '¼' : a;
+  if (from !== b && !b.startsWith('Under')) return { labels: [lowUnder ? a : `Up to ${a}`, `${from} to ${b}`, `Over ${b}`], caption };
+  const s = a === b ? nearestStep(v1) : undefined;
+  if (s && v0 < s[0] && v1 >= s[0]) return { labels: [`Less than ${b}`, `About ${b}`, `More than ${b}`], caption };
+  const [x, y] = apart(v0, v1);
+  return { labels: [`Up to ${x}`, `${x} to ${y}`, `Over ${y}`], caption };
+}
+
+/**
+ * Words for the two sides of the amount where symptoms start: the largest
+ * amount without them most of the time (`upTo`) and the smallest with them
+ * (`from`). Never the same words for both sides.
+ */
+export function stepWords(upTo: number, from: number, unit: ServingUnit): { below: string; above: string; head: string } {
+  const lo = everyday(upTo, unit), hi = everyday(from, unit);
+  if (lo !== hi) return { below: `up to ${lo}`, above: `from ${hi}`, head: `about ${hi}` };
+  const v0 = upTo / unit.grams, v1 = from / unit.grams;
+  const s = nearestStep(v1);
+  if (s && v0 < s[0] && v1 >= s[0]) return { below: `under ${hi}`, above: `from ${hi}`, head: `about ${hi}` };
+  const [x, y] = apart(v0, v1);
+  const words = (n: string) => `${n} ${n === '1' ? unit.one : unit.many}`;
+  return { below: `up to ${words(x)}`, above: `from ${words(y)}`, head: `about ${words(y)}` };
+}
+
+/**
+ * The line under the amount bars. "More of it, more often" only when the bars
+ * climb from each to the next and the trend test passed; when only the top
+ * bar stands out, it says just that.
+ */
+export function doseNote(dose: Pick<DoseSteps, 'rising' | 'topOnly'>, topLabel?: string): string {
+  if (dose.rising) return 'More of it, more often: a sign the link is real.';
+  if (dose.topOnly) {
+    const at = topLabel ? `the largest amounts (${topLabel.charAt(0).toLowerCase()}${topLabel.slice(1)})` : 'the largest amounts';
+    return `Symptoms were clearly more common only after ${at}. The two smaller amounts show no clear difference.`;
+  }
+  return 'How often symptoms followed smaller and larger amounts.';
 }
 
 /**

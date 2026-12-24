@@ -5,6 +5,7 @@ import type { ModelState, OtherCause } from '../types';
 import { CLASS_LABEL, OTHER_CAUSES } from '../types';
 import { useCheckins, useDailyTarget, useEats, useNutrition, useNutritionDays, useReactions } from '../hooks';
 import { FoodDiary, NutritionSettingsCard, NutritionTile } from './NutritionCards';
+import { MicroSection, MicroSummary } from './MicroCards';
 import { BodySection, BodySummary } from './BodyCards';
 import { fmtKcal, fmtMacro, type NutritionSettings } from '../lib/nutrition';
 import type { KnownAllergy } from '../lib/allergies';
@@ -20,7 +21,7 @@ import LogsList from './LogsList';
 import { ChancesCard, GuidedTestsCard, TimingCard } from './AccuracyCards';
 import { AboutCard, BackupCard, HealthConnectCard, LookCard, ReminderCard } from './AppCards';
 import { isNative, platform } from '../lib/platform';
-import { HEALTH_CONNECT_KEY, parseHealthConnect, type HealthConnectSettings } from '../lib/healthConnect';
+import { HEALTH_CONNECT_BUILT, HEALTH_CONNECT_KEY, parseHealthConnect, type HealthConnectSettings } from '../lib/healthConnect';
 import { DEFAULT_REMINDER, parseReminder } from '../lib/reminderSchedule';
 import { GLASS_KEY, parseGlassMode, type GlassMode } from '../lib/glass';
 import { AUTO_BACKUP_KEY, lastBackupAt, parseAutoBackup } from '../lib/autoBackupPlan';
@@ -220,6 +221,11 @@ export function DaysPage({ model, allergies }: { model?: ModelState; allergies?:
           <BodySection settings={nutrition} now={d.now} />
         </Topic>
       )}
+      {nutrition?.enabled && (
+        <Topic id="micros" icon="bolt" tone="meal" title="Vitamins and minerals" summary={<MicroSummary settings={nutrition} now={d.now} model={model} allergies={allergies} />}>
+          <MicroSection settings={nutrition} now={d.now} model={model} allergies={allergies} />
+        </Topic>
+      )}
       <Topic id="weeks" icon="flame" title="Your last four weeks" defaultOpen summary={s.weeks}>
         <div className="card">
           <WeekStrip cells={d.cells} />
@@ -289,7 +295,7 @@ export function DataPage({ model, allergies }: { model?: ModelState; allergies?:
       <Topic id="backup" icon="save" title="Backup" defaultOpen summary={s.backup}><BackupCard /></Topic>
       <Topic id="nutrition" icon="pie" title="Calories and macros" summary={<NutritionSummary />}><NutritionSettingsCard /></Topic>
       {isNative && <Topic id="reminder" icon="bell" title="Check-in reminder" defaultOpen summary={s.reminder}><ReminderCard /></Topic>}
-      {platform === 'android' && (hc.enabled || (nutrition?.enabled && !nutrition.hideWeight)) && <Topic id="health-connect" icon="scale" title="Weight from Health Connect" summary={<HealthConnectSummary s={hc} />}><HealthConnectCard /></Topic>}
+      {platform === 'android' && HEALTH_CONNECT_BUILT && (hc.enabled || (nutrition?.enabled && !nutrition.hideWeight)) && <Topic id="health-connect" icon="scale" title="Weight from Health Connect" summary={<HealthConnectSummary s={hc} />}><HealthConnectCard /></Topic>}
       <Topic id="look" icon="eye" title="Look" defaultOpen summary={s.look}><LookCard /></Topic>
       <Topic id="about" icon="info" title="About and your data" summary={s.about}><AboutCard /></Topic>
     </div>

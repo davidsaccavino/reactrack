@@ -1,58 +1,56 @@
 // "Patterns worth discussing with your doctor": for each food the engine
 // links to symptoms (the suspects list, which has already passed the
-// family-wise chance check), the conditions a clinician may consider and the
-// tests worth asking about. Never a diagnosis, never ranked: the same food
-// pattern fits several conditions that only testing can tell apart.
+// family-wise chance check), what is worth asking the doctor about and any
+// safety notes. It names no disease, condition, diagnostic test or diagnostic
+// criteria: naming them would move the app from a wellness diary toward a
+// medical device (US FDA general wellness guidance). The doctor decides what a
+// pattern means and which tests, if any, fit.
 import type { ModelState, ReactionEvent, Suspect, SymptomClass } from '../types';
 import { CLASS_OF } from '../types';
 import { dayKey } from './inference';
 
 export interface Pattern {
   suspect: Suspect;
-  conditions: string[];   // alphabetical: listing order is not a ranking
-  tests: string[];        // what to ask about
+  ask: string[];          // what to ask the doctor about
   cautions: string[];
 }
 
-interface Info { conditions: string[]; tests: string[]; cautions?: string[] }
+interface Info { ask: string[]; cautions?: string[] }
 
-const ALLERGIST = 'Allergist testing (skin prick or specific IgE blood test)';
+const TESTS = 'Whether any tests would help explain it, before changing what is eaten';
+const ALLERGIST = 'Whether to see an allergist about this food';
 const EMERGENCY = 'Swelling of the lips, tongue or throat, trouble breathing, or feeling faint after eating needs emergency care.';
 const TRIAL = 'Whether a supervised trial without it, then adding it back, makes sense';
-const FODMAP = 'Whether a low-FODMAP elimination and reintroduction with a dietitian makes sense';
+const CUT_BACK = 'Whether eating less of these foods for a while, then adding them back, with a dietitian makes sense';
+const KEEP_EATING_GRAINS = 'Keep eating wheat, barley and rye until the doctor has looked at this: some tests need them in the diet, '
+  + 'and cutting them out first can make a test come back falsely negative.';
 const IGE_ALLERGENS = new Set(['egg', 'soy', 'peanut', 'tree_nut', 'sesame', 'fish', 'shellfish', 'mustard', 'celery', 'lupin']);
-const FODMAPS = new Set(['fructans', 'gos_legumes', 'garlic', 'onion']);
+const SMALL_CARBS = new Set(['polyols', 'fructans', 'gos_legumes', 'garlic', 'onion']);
 
 function infoFor(group: string, c: SymptomClass): Info {
   const skin = c === 'skin';
   if (group === 'gluten') return {
-    conditions: ['Celiac disease', 'Non-celiac gluten or wheat sensitivity', 'Fructan intolerance (wheat is high in fructans)',
-      ...(skin ? ['Wheat allergy'] : [])],
-    tests: ['Celiac blood test (tTG-IgA with total IgA)', ...(skin ? [ALLERGIST] : [])],
-    cautions: ['Keep eating gluten until any celiac testing is done: cutting it out first can make the test come back falsely negative.'],
+    ask: [TESTS, ...(skin ? [ALLERGIST] : [])],
+    cautions: [KEEP_EATING_GRAINS, ...(skin ? [EMERGENCY] : [])],
   };
   if (group === 'milk') return skin
-    ? { conditions: ["Cow's milk allergy"], tests: [ALLERGIST], cautions: [EMERGENCY] }
-    : { conditions: ['Lactose intolerance', "Cow's milk protein allergy"],
-      tests: ['Hydrogen breath test for lactose', `${ALLERGIST}, if an allergy is a concern`] };
+    ? { ask: [ALLERGIST], cautions: [EMERGENCY] }
+    : { ask: [TESTS, 'Whether a supervised trial of lactose-free dairy, then of no dairy, makes sense'] };
   if (IGE_ALLERGENS.has(group)) return skin
-    ? { conditions: ['Food allergy (IgE-mediated)'], tests: [ALLERGIST], cautions: [EMERGENCY] }
-    : { conditions: ['Food allergy', 'Food intolerance'], tests: [ALLERGIST] };
-  if (group === 'fructose') return { conditions: ['Fructose malabsorption'], tests: ['Fructose breath test'] };
-  if (group === 'polyols') return { conditions: ['Sugar alcohol (polyol) intolerance'], tests: [FODMAP] };
-  if (FODMAPS.has(group)) return { conditions: ['FODMAP sensitivity'], tests: [FODMAP] };
-  if (group === 'artificial_sweeteners') return { conditions: ['Sensitivity to artificial sweeteners'], tests: [TRIAL] };
+    ? { ask: [ALLERGIST], cautions: [EMERGENCY] }
+    : { ask: [ALLERGIST] };
+  if (group === 'fructose') return { ask: [TESTS, TRIAL] };
+  if (SMALL_CARBS.has(group)) return { ask: [CUT_BACK] };
+  if (group === 'artificial_sweeteners') return { ask: [TRIAL] };
   if (group === 'histamine') return {
-    conditions: ['Histamine intolerance (debated, with no validated test)', ...(skin ? ['Food allergy'] : [])],
-    tests: skin ? [ALLERGIST, TRIAL] : [TRIAL],
+    ask: skin ? [ALLERGIST, TRIAL] : [TRIAL],
     cautions: skin ? [EMERGENCY] : [],
   };
-  if (group === 'sulfites') return { conditions: ['Sulfite sensitivity'], tests: [ALLERGIST] };
+  if (group === 'sulfites') return { ask: [ALLERGIST], cautions: skin ? [EMERGENCY] : [] };
   if (group === 'msg' && c === 'neuro') return {
-    conditions: ['Food-triggered headache (controlled studies of MSG sensitivity are mixed)'],
-    tests: ['Whether a headache or migraine assessment makes sense'],
+    ask: ['Whether cutting back on MSG for a while, then adding it back, makes sense (controlled studies of MSG and headaches have mixed results)'],
   };
-  return { conditions: ['Food intolerance or sensitivity'], tests: [TRIAL], cautions: skin ? [EMERGENCY] : [] };
+  return { ask: [TRIAL], cautions: skin ? [EMERGENCY] : [] };
 }
 
 /** One pattern per suspect. Suspects are only there once they beat the chance check. */
@@ -63,14 +61,15 @@ export function patternsToDiscuss(model: ModelState): Pattern[] {
     const uniq = (xs: string[]) => [...new Set(xs)];
     return {
       suspect: s,
-      conditions: uniq(infos.flatMap(i => i.conditions)).sort((a, b) => a.localeCompare(b)),
-      tests: uniq(infos.flatMap(i => i.tests)),
+      ask: uniq(infos.flatMap(i => i.ask)),
       cautions: uniq(infos.flatMap(i => i.cautions ?? [])),
     };
   });
 }
 
-// ---------- recurring gut symptoms: the inputs a clinician uses for IBS (Rome IV) ----------
+// ---------- recurring gut symptoms: day counts from the log ----------
+// Plain counts of logged symptom days. The report names no condition or
+// criteria set; the clinician decides what the counts mean.
 
 export interface GutInputs {
   days: number;               // days covered, up to 90

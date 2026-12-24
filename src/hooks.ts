@@ -63,11 +63,11 @@ export async function deleteWeighIn(w: WeightEntry) {
   });
 }
 
-/** Take the body profile out of the nutrition settings (for "Delete all data"). */
+/** Take the body profile, and the age and sex for reference intakes, out of the nutrition settings (for "Delete all data"). */
 export async function forgetBody() {
   const raw = (await db.meta.get(NUTRITION_KEY))?.value;
-  if (typeof raw !== 'object' || raw === null || !('body' in raw)) return;
-  const { body: _body, ...rest } = raw as Record<string, unknown>;
+  if (typeof raw !== 'object' || raw === null || !('body' in raw || 'dri' in raw)) return;
+  const { body: _body, dri: _dri, ...rest } = raw as Record<string, unknown>;
   await db.meta.put({ key: NUTRITION_KEY, value: rest });
 }
 

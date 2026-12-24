@@ -18,18 +18,16 @@ What's done in the code, and what only you can do. Tick items off as you go.
 2. **Developer account.** A Google Play developer account costs a one-time
    US$25. New personal accounts must run a closed test with at least 12 testers
    for 14 days before they can publish to everyone.
-3. **Release signing key.** Make an upload key once and keep it safe (losing it
-   means asking Google to reset it):
-   ```bash
-   keytool -genkey -v -keystore reactrack-upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
-   ```
-   Don't commit the `.jks` file or its passwords. Use Play App Signing.
-4. **Version.** Raise `versionCode` (must go up every upload) and
-   `versionName` in `android/app/build.gradle`, and `version` in
-   `package.json`.
-5. **Build the bundle.** `npm run build && npx cap sync android`, then in
-   Android Studio: Build > Generate Signed App Bundle, or
-   `cd android && ./gradlew bundleRelease` with signing set up.
+3. **Release signing key.** Make an upload key once, keep it safe, and add it
+   to the repository's secrets so CI signs release builds with it. Steps are
+   in [RELEASE.md](RELEASE.md). Don't commit the `.jks` file or its passwords.
+   Use Play App Signing.
+4. **Version.** `versionName` comes from `version` in `package.json`, and the
+   Release build workflow raises `versionCode` by itself on every run.
+5. **Build the bundle.** Run the Release build workflow (Actions tab). With the
+   upload key in secrets it produces `reactrack-release-bundle`, the `.aab` to
+   upload. Before uploading, run [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md)
+   on that run's APK.
 6. **Store listing.** Text below. Screenshots: at least 2 phone screenshots
    (between 320 and 3840 px on each side, 16:9 or 9:16 works). Good ones: the
    summary home, a scan result banner, the Results page, the symptom sheet.
@@ -62,8 +60,10 @@ sure it is.
 - Make a report to take to your doctor.
 - Your logs stay on your phone. No account, no ads, no tracking.
 
-ReacTrack shows patterns in your own logs. It doesn't diagnose anything and
-isn't a substitute for medical advice.
+ReacTrack shows patterns in your own logs. It is not a medical device and
+does not diagnose, treat, cure or prevent any disease or condition. It isn't a
+substitute for medical advice; talk to your doctor about your symptoms and
+before cutting out whole food groups.
 
 ## Data safety form (suggested answers)
 
@@ -84,10 +84,13 @@ disclosure page before you submit.
 ## Health apps declaration
 
 Play asks health apps to say what they do. ReacTrack is a symptom and food
-diary that shows patterns; it does not diagnose or treat. The doctor report
-names conditions worth asking about, so keep the "doesn't diagnose" wording in
-the listing and the app. Naming conditions could make the app a medical device
-under US FDA rules, so that's worth a look before a wide release.
+diary that shows patterns; it does not diagnose or treat. The app and the
+doctor report name no disease, condition, diagnostic test or diagnostic
+criteria: they describe logged patterns and suggest questions for a doctor.
+Naming conditions could make the app a medical device under US FDA rules, so
+keep new wording to plain patterns, and keep the "not a medical device"
+wording in the listing and the app. A lawyer's read before a wide release is
+still worth having.
 
 ## Health Connect
 
@@ -97,6 +100,10 @@ under Your data > Weight from Health Connect). It asks for one permission,
 permission it supports; all but `READ_WEIGHT` are removed in
 `android/app/src/main/AndroidManifest.xml`, and CI fails if any other one
 reaches the built app.
+
+The Release build workflow leaves Health Connect out unless the run asks for
+it (see [RELEASE.md](RELEASE.md#health-connect-switch)), so the closed test can
+start before this declaration is approved.
 
 Before the first upload that includes it:
 

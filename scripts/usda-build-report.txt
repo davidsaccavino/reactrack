@@ -30,3 +30,34 @@ Survey dishes (FNDDS) ingredient weights:
          99 g  Sausage, Italian, pork, mild, cooked, pan-fried
 Foods per trigger group:
   gluten 3033, milk 2718, corn 1802, soy 1696, seed_oils 1694, egg 940, gos_legumes 800, histamine 708, onion 692, tomato 501, fish 500, cocoa 496, citrus 342, shellfish 282, tree_nut 263, caffeine 263, oats 235, alcohol 222, celery 192, peanut 181, garlic 180, capsaicin 106, coconut 93, fructose 89, artificial_sweeteners 67, yeast 66, mustard 58, sesame 55, propionates 16, polyols 5, fructans 5, msg 4, phosphates 4, gums 3, emulsifiers 2
+Wrote /home/runner/work/reactrack/reactrack/public/foods/usda-micros-v1.json
+  13649 foods, 1.88 MB raw, 0.56 MB gzipped
+Vitamins and minerals: foods with a USDA value / estimated from ingredients / from a similar food / missing
+  sodium       13518      0     51     80
+  potassium    13343      0    101    205
+  magnesium    13248      0    115    286
+  calcium      13535      0     50     64
+  phosphorus   13294      0    102    253
+  iron         13540      0     48     61
+  zinc         13233      0    119    297
+  copper       13111      0    185    353
+  manganese     6888   4794    603   1364
+  selenium     12449      0    471    729
+  iodine          47    112    186  13304
+  vitA         12401      0    493    755
+  retinol      12276      0    548    825
+  vitC         12881      0    294    474
+  vitD         10694      0   1475   1480
+  vitE         11097      0   1227   1325
+  vitK         10570      0   1395   1684
+  k2             676    708   1250  11015
+  thiamin      13047      0    215    387
+  riboflavin   13046      0    218    385
+  niacin       13054      0    208    387
+  panto         6465   4657    709   1818
+  b6           12951      0    222    476
+  folate       12458      0    397    794
+  b12          12620      0    333    696
+  choline      10081      0   1553   2015
+  epaDha       11311      0   1145   1193
+  ala          12513      0    452    684
