@@ -29,6 +29,11 @@ def signingValue = { String envName, String propName ->
 def uploadStoreFile = signingValue('REACTRACK_UPLOAD_STORE_FILE', 'storeFile')
 def hasUploadKey = uploadStoreFile != null && rootProject.file(uploadStoreFile).exists()
 
+// VITE_HEALTH_CONNECT=off builds the app without Health Connect: the web code
+// hides the feature (src/lib/healthConnect.ts) and the manifest below drops the
+// READ_WEIGHT permission. Set it for both `npm run build` and Gradle.
+def healthConnectOff = (System.getenv('VITE_HEALTH_CONNECT') ?: '').trim().equalsIgnoreCase('off')
+
 android {
     namespace = "io.github.davidsaccavino.reactrack"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -52,6 +57,12 @@ android {
                 keyAlias = signingValue('REACTRACK_UPLOAD_KEY_ALIAS', 'keyAlias')
                 keyPassword = signingValue('REACTRACK_UPLOAD_KEY_PASSWORD', 'keyPassword')
             }
+        }
+    }
+    if (healthConnectOff) {
+        sourceSets {
+            debug.manifest.srcFile 'src/noHealthConnect/AndroidManifest.xml'
+            release.manifest.srcFile 'src/noHealthConnect/AndroidManifest.xml'
         }
     }
     buildTypes {

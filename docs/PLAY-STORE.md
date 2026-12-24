@@ -96,6 +96,10 @@ permission it supports; all but `READ_WEIGHT` are removed in
 `android/app/src/main/AndroidManifest.xml`, and CI fails if any other one
 reaches the built app.
 
+The Release build workflow leaves Health Connect out unless the run asks for
+it (see [RELEASE.md](RELEASE.md#health-connect-switch)), so the closed test can
+start before this declaration is approved.
+
 Before the first upload that includes it:
 
 1. **Health apps declaration** (Play Console > App content). Pick the

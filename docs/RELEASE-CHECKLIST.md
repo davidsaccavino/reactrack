@@ -69,7 +69,10 @@ key.
       sensibly.
 - [ ] Enter weigh-ins over two or three days; the weight trend and energy-use
       estimate appear without errors.
-- [ ] Health Connect (Android 14+, or with the Health Connect app installed):
+- [ ] In a build without Health Connect (the default from the Release build
+      workflow): no Weight from Health Connect card anywhere, and weigh-ins
+      typed by hand still work.
+- [ ] In a build with Health Connect (Android 14+, or with the Health Connect app installed):
       turn on Weight from Health Connect, grant only weight, tap Sync now, and a
       weight from another app or a scale arrives. Turning it off and removing
       imported weigh-ins works.

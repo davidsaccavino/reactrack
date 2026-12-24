@@ -24,6 +24,19 @@ checks to run on a release build are in
   in, every build is signed with it, installs over the last one, and the
   workflow also produces the `.aab` bundle for Play.
 
+## Health Connect switch
+
+Builds from the Release build workflow leave Health Connect out by default:
+the Weight from Health Connect card is hidden and the `READ_WEIGHT` permission
+is removed, so Play asks for no Health Connect declaration. That lets the
+closed test start without waiting on Google's Health Connect review. Once the
+declaration is approved, run the workflow with **Include Health Connect**
+ticked and upload that bundle as a closed-test update.
+
+The switch is the `VITE_HEALTH_CONNECT` environment variable: `off` leaves it
+out, anything else (or unset) includes it. Set it for both `npm run build` and
+Gradle when building by hand. Debug builds from `ci.yml` still include it.
+
 ## Adding your upload key (once)
 
 These steps are yours: the key is a secret and should only ever be on your

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App.tsx';
 import { isNative, platform } from './lib/platform';
+import { HEALTH_CONNECT_BUILT } from './lib/healthConnect';
 
 // iPhone and iPad: lets the CSS follow the phone's Text Size setting.
 if (platform === 'ios') document.documentElement.classList.add('ios');
@@ -20,7 +21,7 @@ async function start() {
     // Then a backup file outside the app, once a day or so when something changed.
     import('./lib/autoBackup').then(m => m.startAutoBackup()).catch(e => console.error('auto backup failed', e));
     // Weigh-ins from Health Connect, if turned on (Android only).
-    if (platform === 'android') {
+    if (platform === 'android' && HEALTH_CONNECT_BUILT) {
       import('./lib/healthConnectSync').then(m => m.startHealthConnectSync()).catch(e => console.error('Health Connect sync failed', e));
     }
   }
