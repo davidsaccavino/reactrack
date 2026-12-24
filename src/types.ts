@@ -4,10 +4,12 @@ export interface IngredientInfo {
   id: string;            // OFF taxonomy id (e.g. "en:wheat-flour") or slugified text
   text: string;          // display text
   rank: number;          // 0-based position in ingredient list
-  percentEstimate?: number; // OFF-provided percent estimate, if any
+  percentEstimate?: number; // percentage on the label, else OFF's own estimate (shown for reference only)
   massFrac: number;      // final estimated mass fraction (0..1)
   groups: string[];      // canonical trigger-group keys
-  estimateSource: 'off' | 'rank-model';
+  /** What bounded the amount: the label's percentage, the nutrition panel,
+   * Open Food Facts' bounds, or only the order and typical amounts. */
+  estimateSource: 'off' | 'rank-model' | 'label' | 'nutrition';
 }
 
 export interface Nutriments {
