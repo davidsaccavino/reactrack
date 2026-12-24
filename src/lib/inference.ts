@@ -61,6 +61,7 @@ import { doseShape, rateDifference, rateRatio } from './stats';
 import { fitBayes, BAYES } from './bayes';
 import { mealFeatures, riskSamples, chanceAfter, spread } from './predict';
 import { findThreshold } from './threshold';
+import { IMPLAUSIBLE_PRIOR, plausible } from './mechanisms';
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -99,6 +100,11 @@ export const ENGINE = {
   testMinTogether: 3,     // sittings with both
   testTogetherFrac: 0.6,  // ...out of all the times the food was eaten
   testMaxApart: 4,        // fewer times than this without the suspect, or the logs can already tell
+  // Links with no known mechanism (lib/mechanisms.ts) are tested too, but
+  // their score is lowered by this much (in z units) in the chance check, in
+  // the real logs and every day shift alike, so the check stays fair.
+  offMapPenalty: 0.5,
+  shadowFrac: 0.5,        // a winner whose meals mostly hold a better-scoring off-map food isn't named
 };
 
 /** Totals across meals (see loadTotals). */
@@ -621,6 +627,9 @@ function trainCore(
     return m;
   };
 
+  // pairs with no known mechanism (lib/mechanisms.ts) score a little lower
+  const plausibleF = SYMPTOM_CLASSES.map(cls => features.map(f => plausible(f.group, cls)));
+  const score = (c: number, g: number, z: number) => (plausibleF[c][g] ? z : z - ENGINE.offMapPenalty);
   const buildFamily = (c: number): ClassFamily | null => {
     if (classReactions[c] < ENGINE.minReactions) return null;
     const members = fullMembers(c);
@@ -645,20 +654,43 @@ function trainCore(
     const fams = SYMPTOM_CLASSES.map((_, c) => buildFamily(c)).filter((f): f is ClassFamily => !!f);
     if (!fams.length) break;
 
-    let best: { fam: ClassFamily; g: number; z: number } | null = null;
-    for (const fam of fams) for (const [g, z] of zScores(fam, obs[fam.c], known)) {
-      if (!best || z > best.z) best = { fam, g, z };
+    let best: { fam: ClassFamily; g: number; z: number; s: number } | null = null;
+    const zObs = new Map<number, Map<number, number>>();
+    for (const fam of fams) {
+      const zs = zScores(fam, obs[fam.c], known);
+      zObs.set(fam.c, zs);
+      for (const [g, z] of zs) {
+        const sc = score(fam.c, g, z);
+        if (!best || sc > best.s) best = { fam, g, z, s: sc };
+      }
     }
-    if (!best || !(best.z > 0)) break;
+    if (!best || !(best.s > 0)) break;
 
     let atLeast = 0;
     for (const nc of nullCredits) {
       let mx = -Infinity;
-      for (const fam of fams) for (const z of zScores(fam, nc[fam.c], known).values()) if (z > mx) mx = z;
-      if (mx >= best.z) atLeast++;
+      for (const fam of fams) for (const [g, z] of zScores(fam, nc[fam.c], known)) { const sc = score(fam.c, g, z); if (sc > mx) mx = sc; }
+      if (mx >= best.s) atLeast++;
     }
     const p = (1 + atLeast) / (1 + nShifts);
     if (p > ENGINE.alpha) break;
+
+    // A plausible winner standing in for an off-map food it's mostly eaten
+    // with (granola with sorbitol, followed by hives): the off-map one fits
+    // the same symptoms better before its penalty, so the logs point at it.
+    // Set the winner aside; the off-map food is judged on its own score next.
+    {
+      const { fam: f0, g: g0 } = best;
+      const win = f0.exposedLists.get(g0) ?? [];
+      const inWin = new Set(win);
+      let shadowed = false;
+      for (const [h, z] of zObs.get(f0.c) ?? []) {
+        if (plausibleF[f0.c][h] || z <= best.z) continue;
+        const both = (f0.exposedLists.get(h) ?? []).filter(i => inWin.has(i)).length;
+        if (both >= ENGINE.shadowFrac * win.length) { shadowed = true; break; }
+      }
+      if (shadowed) { rejected[f0.c].add(g0); round--; continue; }
+    }
 
     // Enough meals behind it? Counted as the result card shows them.
     {
@@ -875,7 +907,9 @@ function trainCore(
       if (!cands.length) return;
       const nCov = NT + causeIdx.length;
       const input = { y, feats, covs, nFeat: cols.length, nCov,
-        priorInclusion: Math.min(0.5, BAYES_PRIOR_FOODS / foodNames.length), groupOf, cands };
+        // a food with no known route to this kind of symptom starts with a smaller chance
+        priorInclusion: foodNames.map(g => Math.min(0.5, BAYES_PRIOR_FOODS / foodNames.length) * (plausible(g, cls) ? 1 : IMPLAUSIBLE_PRIOR)),
+        groupOf, cands };
       // which foods are involved comes from the first fit; how much they
       // raise the chance (scan chances, guided tests) from the second, which
       // holds effects back less (see BAYES.predictSlabSd)
