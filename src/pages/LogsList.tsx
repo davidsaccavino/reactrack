@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { db } from '../db';
-import { useEats, useReactions, fmtTime, eatDetail } from '../hooks';
+import { useEats, useReactions, useBowels, fmtTime, eatDetail } from '../hooks';
+import { stoolLabel, stoolSymptom } from '../lib/stool';
 import { symptomDef } from '../types';
 import Icon from '../components/Icon';
 
@@ -11,11 +12,13 @@ const FIRST = 8, STEP = 25;
 export default function LogsList() {
   const eats = useEats() ?? [];
   const reactions = useReactions() ?? [];
+  const bowels = useBowels() ?? [];
   const [shown, setShown] = useState(FIRST);
 
   const all = [
     ...eats.map(e => ({ kind: 'eat' as const, t: e.timestamp, e })),
     ...reactions.map(r => ({ kind: 'reaction' as const, t: r.timestamp, r })),
+    ...bowels.map(b => ({ kind: 'bowel' as const, t: b.timestamp, b })),
   ].sort((a, b) => b.t - a.t);
   const items = all.slice(0, shown);
   const days: { label: string; items: typeof items }[] = [];
@@ -25,13 +28,26 @@ export default function LogsList() {
     days[days.length - 1].items.push(it);
   }
 
-  if (all.length === 0) return <div className="card muted small">Nothing logged yet. Use the buttons at the bottom to log a meal or a symptom.</div>;
+  if (all.length === 0) return <div className="card muted small">Nothing logged yet. Use the buttons at the bottom to log a meal, a symptom or a bowel movement.</div>;
   return (
     <div>
       {days.map(d => <div key={d.label}>
         <div className="day-label">{d.label}</div>
         <div className="card tight">
-          {d.items.map(it => it.kind === 'eat' ? (
+          {d.items.map(it => it.kind === 'bowel' ? (
+            <div className="timeline-item" key={`b${it.b.id}`}>
+              <div className="timeline-icon reaction"><Icon name="gut" size={20} /></div>
+              <div className="timeline-body">
+                <div>Bowel movement
+                  <span className="badge gray" style={{ marginLeft: 8 }}>
+                    {stoolSymptom(it.b.form) === 'diarrhea' ? 'loose' : stoolSymptom(it.b.form) === 'constipation' ? 'hard' : 'typical'}
+                  </span>
+                </div>
+                <div className="muted small">{fmtTime(it.t)} · type {it.b.form}, {stoolLabel(it.b.form).toLowerCase()}{it.b.urgent ? ' · had to rush' : ''}{it.b.notes ? ` · ${it.b.notes}` : ''}</div>
+              </div>
+              <button className="timeline-del" aria-label="Delete bowel movement" onClick={() => db.bowels.delete(it.b.id!)}><Icon name="close" size={20} /></button>
+            </div>
+          ) : it.kind === 'eat' ? (
             <div className="timeline-item" key={`e${it.e.id}`}>
               <div className="timeline-icon"><Icon name="meal" size={20} /></div>
               <div className="timeline-body">
