@@ -44,6 +44,14 @@ key.
       serving amounts look sensible.
 - [ ] Log a symptom; undo it from the snackbar; log it again.
 - [ ] Evening check-in, including the "anything else?" chips.
+- [ ] Check-in chips Stressful day, On my period and New medicine or supplement
+      can be ticked and show on that day in Everything you've logged.
+- [ ] Symptom sheet, Bowel movement tab: pick a type, tick Had to rush, save;
+      it shows in the log list with its type, and undo removes it.
+- [ ] Log a meal with When was it cooked? set to 2 days or more: the sheet says
+      it counts as leftovers and histamine-rich food, and it saves.
+- [ ] Search and log onion, garlic, apple or wheat bread, and a milk drink:
+      nothing errors, and Results still fills in after a few days of logs.
 - [ ] Check-in reminder: set it two minutes ahead, lock the phone, and log from
       the notification without opening the app fully.
 - [ ] Deny notification permission: the reminder card says why and the rest
