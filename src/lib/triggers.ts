@@ -20,11 +20,31 @@ const g = (key: string, label: string, patterns: (RegExp | string)[], allergenTa
 
 // Bump when the mapping changes: stored products and meals are re-mapped on
 // the next app start (see db.ts).
-export const MAPPING_VERSION = 5;
+export const MAPPING_VERSION = 6;
 
 const PLANT_MILK_SOURCES = 'coconut|almond|oat|soy|soya|rice|cashew|hemp|pea|macadamia|hazelnut|flax|walnut|pistachio|quinoa|nut|plant';
 const NUT_SEED_BUTTERS = 'peanut|cocoa|cacao|shea|nut|almond|cashew|seed|sunflower|apple|soy|soya|sesame|coconut|mango|illipe|kokum|sal|pumpkin|hazelnut|pistachio|macadamia|pecan|walnut';
 const NON_WHEAT_FLOURS = 'free|rice|corn|almond|coconut|oat|potato|tapioca|chickpea|garbanzo|cassava|sorghum|buckwheat|quinoa|millet|teff|bean|soy|soya|pea|banana|arrowroot|nut|peanut|sunflower|flax|hemp|amaranth|lentil|cricket|acorn|chestnut|tigernut|lupin|carob|mesquite|plantain|yuca|cauliflower|cashew|hazelnut|pecan|walnut|pumpkin|sesame|seed|masa|maize';
+
+// Hard and ripened cheeses, butter and ghee hold little lactose (Barrett &
+// Gibson 2012, table 1): the milk or cream listed inside them, as in
+// "cheddar cheese (pasteurized milk, cultures, salt)", isn't counted as lactose.
+const LOW_LACTOSE = String.raw`(?:cheddar|parmesan|parmigiano|pecorino|romano|swiss|emmentaler|emmental|gruy[eè]re|gouda|edam|provolone|asiago|manchego|colby|monterey jack|jack|mozzarella|havarti|muenster|brie|camembert|blue|feta|halloumi)\s+cheese|\bbutter|\bghee`;
+const NOT_IN_LOW_LACTOSE = String.raw`(?<!(?:${LOW_LACTOSE})[^()]*\([^)]*)`;
+// Fermented sauces made with wheat (soy sauce, miso) keep the gluten but
+// little of the fructan.
+const NOT_IN_FERMENTED = String.raw`(?<!(?:soy sauce|shoyu|tamari|miso)[^()]*\([^)]*)`;
+
+// Fruit and vegetables that are sources of sorbitol or mannitol (Barrett &
+// Gibson 2012, table 1; Gibson & Shepherd 2010; Yao et al. 2014, J Hum Nutr
+// Diet 27 S2:263). Not a flavour: "cherry flavor" holds no cherries.
+const NOT_FLAVOUR = '(?![\\s-]+(?:flavou?r|essence|aroma))';
+const SORBITOL_FOODS = [
+  `apples?(?!\\s+(?:cider\\s+)?vinegar)(?!\\s+pectin)${NOT_FLAVOUR}`, `pears?\\b(?!l)${NOT_FLAVOUR}`, `(?<!pine)apricots?${NOT_FLAVOUR}`,
+  `peach(?:es)?${NOT_FLAVOUR}`, `nectarines?${NOT_FLAVOUR}`, `plums?\\b${NOT_FLAVOUR}`, 'prunes?\\b', `cherr(?:y|ies)${NOT_FLAVOUR}`,
+  `blackberr(?:y|ies)${NOT_FLAVOUR}`, 'avocado(?!\\s+oil)', `lych?ees?${NOT_FLAVOUR}`,
+];
+const MANNITOL_FOODS = ['mushroom', 'cauliflower', 'snow peas?', 'sweet potato(?:es)?', `watermelon${NOT_FLAVOUR}`];
 
 export const TRIGGER_GROUPS: TriggerGroup[] = [
   // --- Major allergens ---
@@ -56,9 +76,42 @@ export const TRIGGER_GROUPS: TriggerGroup[] = [
   g('sulfites', 'Sulfites', [/sul(?:f|ph)ites?\b/i, 'sulfur dioxide', 'sulphur dioxide', 'e22[0-8]\\b'], ['en:sulphur-dioxide-and-sulphites']),
 
   // --- FODMAP / carbohydrate malabsorption ---
-  g('fructose', 'Fructose / HFCS', ['fructose', 'high.?fructose', 'agave', 'fruit juice concentrate', 'invert sugar', 'honey'], undefined),
-  g('polyols', 'Polyols (sorbitol etc.)', ['sorbitol', 'mannitol', 'xylitol', 'maltitol', 'isomalt', 'erythritol', 'lactitol', 'polyol', 'sugar alcohol', 'e42[01]\\b', 'e96[578]\\b', 'e953\\b'], undefined),
-  g('fructans', 'Fructans (inulin/chicory)', ['inulin', 'chicory', 'fructo.?oligo', '\\bfos\\b', 'oligofructose', 'jerusalem artichoke'], undefined),
+  // Subgroups as the FODMAP literature splits them (Barrett & Gibson 2012,
+  // Ther Adv Gastroenterol 5:261, table 1; Gibson & Shepherd 2010, J
+  // Gastroenterol Hepatol 25:252): lactose, excess fructose, fructans, GOS,
+  // sorbitol and mannitol. A food is tagged when it's a known source, not by
+  // measured content: amounts come from the grams eaten.
+  // Lactose: milk sugar, apart from milk protein, so a lactose pattern can be
+  // told from a dairy-protein one by hard cheese and butter (little lactose)
+  // and lactose-free milk (no lactose, all the protein).
+  g('lactose', 'Lactose (milk sugar)', [
+    `${NOT_IN_LOW_LACTOSE}(?<!\\b(?:${PLANT_MILK_SOURCES}|lactose.?free|lactose.?reduced)\\s)(?:butter)?milk(?!\\s*(?:fat|protein|chocolate flavou?r))(?!fat)`,
+    `${NOT_IN_LOW_LACTOSE}(?<!\\b(?:${PLANT_MILK_SOURCES}|lactose.?free)\\s)(?:ice\\s+|sour\\s+|heavy\\s+|whipping\\s+|light\\s+)?cream\\b(?!\\s+of\\s+tartar)(?!\\s+cheese)`,
+    `(?<!\\b(?:${PLANT_MILK_SOURCES}|lactose.?free)\\s)yogh?urt`,
+    `(?<!-)lactose(?![\\s-]*(?:free|reduced))`,
+    'whey(?!\\s+protein\\s+isolate)', 'cream cheese', 'ricotta', 'cottage cheese', 'mascarpone', 'quark',
+    'kefir', 'custard', 'dulce de leche',
+  ], undefined),
+  // Excess fructose: more fructose than glucose. Apple, pear, mango and
+  // watermelon are the fruits measured with it (Muir et al. 2009, J Agric
+  // Food Chem 57:554); honey, agave and high-fructose syrups by label.
+  g('fructose', 'Excess fructose (honey, apple, pear)', ['fructose', 'high.?fructose', 'agave', 'fruit juice concentrate', 'invert sugar', 'honey(?!dew)',
+    'apples?(?!\\s+(?:cider\\s+)?vinegar)(?!\\s+pectin)', 'pears?\\b(?!l)', 'mangos?(?:es)?\\b', 'watermelon'], undefined),
+  // Any sugar alcohol, added or in fruit and vegetables; sorbitol and
+  // mannitol also by themselves, since people react to one and not the other.
+  g('polyols', 'Sugar alcohols (polyols)', ['sorbitol', 'mannitol', 'xylitol', 'maltitol', 'isomalt', 'erythritol', 'lactitol', 'polyol', 'sugar alcohol', 'e42[01]\\b', 'e96[578]\\b', 'e953\\b',
+    ...SORBITOL_FOODS, ...MANNITOL_FOODS], undefined),
+  g('sorbitol', 'Sorbitol (apple, pear, stone fruit)', ['sorbitol', 'e420\\b', ...SORBITOL_FOODS], undefined),
+  g('mannitol', 'Mannitol (mushroom, cauliflower)', ['mannitol', 'e421\\b', ...MANNITOL_FOODS], undefined),
+  // Fructans: wheat, rye and barley (Biesiekierski et al. 2011, J Hum Nutr
+  // Diet 24:154), onion, garlic and artichoke, and added inulin. Garlic and
+  // onion stay groups of their own too; this one lets wheat fructans be told
+  // from gluten: onion without wheat has fructans, seitan has gluten and
+  // almost none.
+  g('fructans', 'Fructans (wheat, onion, garlic, inulin)', ['inulin', 'chicory', 'fructo.?oligo', '\\bfos\\b', 'oligofructose', 'artichoke',
+    `${NOT_IN_FERMENTED}(?<!buck)wheat(?![\\s-]+(?:starch|gluten|protein|dextrin|maltodextrin))(?!\\s*grass)`, 'rye\\b', 'barley(?!\\s+malt)', 'semolina', 'durum', 'farina', 'couscous', 'bulgur',
+    `(?<!(?:${NON_WHEAT_FLOURS})\\s)flour\\b`,
+    'garlic', 'onion', 'shallot', 'leek'], undefined),
   g('gos_legumes', 'Legumes / GOS', ['(?<!(?:cocoa|cacao|coffee|vanilla|locust|carob|soy|jelly|castor)\\s)beans?\\b', 'lentil', 'chickpea', 'garbanzo', 'pea protein', 'peas?\\b', 'hummus', 'galacto.?oligo'], undefined),
   g('garlic', 'Garlic', ['garlic'], undefined),
   g('onion', 'Onion', ['onion', 'shallot', 'leek', 'scallion', 'chive'], undefined),
@@ -78,7 +131,16 @@ export const TRIGGER_GROUPS: TriggerGroup[] = [
   g('phosphates', 'Added phosphates', [/phosphates?\b/i, 'phosphoric acid', 'e33[89]\\b', 'e34[01]\\b', 'e45[012]\\b'], undefined),
 
   // --- Pharmacologically active / amines ---
-  g('histamine', 'Histamine-rich / fermented', ['fermented', 'aged cheese', 'parmesan', 'blue cheese', 'sauerkraut', 'kimchi', 'miso', 'soy sauce', 'fish sauce', 'cured', 'salami', 'pepperoni', 'prosciutto', 'vinegar', 'kombucha'], undefined),
+  // Histamine: foods made by long ripening or fermentation, or prone to it in
+  // storage (Maintz & Novak 2007, Am J Clin Nutr 85:1185; EFSA 2011 opinion on
+  // biogenic amines), and the plant foods with the most measured histamine:
+  // spinach, eggplant and avocado (Sánchez-Pérez et al. 2018, Foods 7:205;
+  // tomato is a group of its own). Leftovers get it by age (lib/inference.ts).
+  g('histamine', 'Histamine-rich / fermented', ['fermented', 'aged cheese', 'parmesan', 'parmigiano', 'pecorino', 'romano', 'grana padano',
+    'gruy[eè]re', 'emmenta[l]', 'swiss cheese', 'gouda', '(?:sharp|aged|mature|extra sharp|old) cheddar', 'blue cheese', 'roquefort', 'gorgonzola', 'stilton', 'camembert', '\\bbrie\\b',
+    'sauerkraut', 'kimchi', 'miso', 'tempeh', 'natto', 'soy sauce', 'tamari', 'fish sauce', 'anchov', 'sardine', 'mackerel', 'smoked (?:salmon|fish|herring|trout|mackerel)',
+    'cured', 'salami', 'pepperoni', 'prosciutto', 'chorizo', 'summer sausage', 'dry sausage', 'vinegar', 'kombucha', 'wine\\b',
+    'spinach', 'eggplant', 'aubergine', 'avocado(?!\\s+oil)'], undefined),
   g('caffeine', 'Caffeine', ['caffeine', 'coffee', 'guarana', 'yerba mate', 'green tea extract', 'black tea'], undefined),
   g('cocoa', 'Cocoa / chocolate', ['cocoa', 'chocolate', 'cacao'], undefined),
   g('alcohol', 'Alcohol', ['(?<!sugar\\s)alcohol', 'wine\\b', 'beer\\b', 'rum\\b', 'liqueur', 'bourbon'], undefined),
@@ -99,9 +161,16 @@ export const TRIGGER_GROUPS: TriggerGroup[] = [
   g('seed_oils', 'Seed oils', ['soy(?:a|bean)? oil', 'canola', 'rapeseed oil', 'sunflower oil', 'safflower oil', 'corn oil', 'cottonseed oil', 'vegetable oil'], undefined),
 ];
 
-export const GROUP_LABEL: Record<string, string> = Object.fromEntries(
-  TRIGGER_GROUPS.map(t => [t.key, t.label])
-);
+// Groups that come from how a meal was kept, not its ingredients (set by the
+// engine, lib/inference.ts withLeftover).
+export const DERIVED_GROUP_LABEL: Record<string, string> = {
+  leftover: 'Leftovers (cooked a day or more before)',
+};
+
+export const GROUP_LABEL: Record<string, string> = {
+  ...Object.fromEntries(TRIGGER_GROUPS.map(t => [t.key, t.label])),
+  ...DERIVED_GROUP_LABEL,
+};
 
 // Additive classes that EU, UK, Australian and Codex labels put before a bare
 // number, as in "sweetener (951)" or "colour 102".
@@ -136,3 +205,18 @@ export function groupsForAllergenTags(tags: string[]): string[] {
   }
   return [...out];
 }
+
+const LOW_LACTOSE_RE = new RegExp(LOW_LACTOSE, 'i');
+const FERMENTED_WHEAT_RE = /\b(?:soy sauce|shoyu|tamari|miso)\b/i;
+/**
+ * Groups a compound ingredient takes away from what's listed inside it: a
+ * hard cheese or butter made from milk holds little lactose, and soy sauce
+ * brewed from wheat little fructan.
+ */
+export function groupsDroppedUnder(text: string): string[] {
+  const out: string[] = [];
+  if (LOW_LACTOSE_RE.test(text) && !/\b(?:cream|cottage|ricotta|mascarpone)\s+cheese/i.test(text)) out.push('lactose');
+  if (FERMENTED_WHEAT_RE.test(text)) out.push('fructans');
+  return out;
+}
+

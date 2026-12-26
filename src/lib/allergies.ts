@@ -31,7 +31,10 @@ const FRIENDLY: Record<string, string> = {
   shellfish: 'Shellfish',
   fructose: 'Fructose',
   polyols: 'Sugar alcohols (sorbitol etc.)',
-  fructans: 'Inulin / chicory',
+  fructans: 'Fructans (wheat, onion, garlic)',
+  lactose: 'Lactose (milk sugar)',
+  sorbitol: 'Sorbitol',
+  mannitol: 'Mannitol',
   gos_legumes: 'Beans & legumes',
   histamine: 'Histamine (aged & fermented foods)',
   msg: 'MSG',
@@ -44,7 +47,7 @@ export const COMMON_ALLERGIES = [
   'peanut', 'tree_nut', 'milk', 'egg', 'gluten', 'soy', 'sesame', 'fish', 'shellfish', 'mustard', 'celery', 'sulfites',
 ];
 export const COMMON_SENSITIVITIES = [
-  'fructose', 'polyols', 'fructans', 'gos_legumes', 'garlic', 'onion', 'histamine', 'caffeine', 'msg',
+  'lactose', 'fructose', 'polyols', 'sorbitol', 'mannitol', 'fructans', 'gos_legumes', 'garlic', 'onion', 'histamine', 'caffeine', 'msg',
   'artificial_sweeteners', 'azo_dyes', 'corn', 'tomato', 'citrus', 'capsaicin', 'alcohol',
 ];
 
@@ -76,10 +79,23 @@ export function parseAllergies(v: unknown): KnownAllergy[] {
  * -> Tree nuts. Words that map to no group are kept as text and matched
  * against the label.
  */
+/**
+ * A typed word names one thing: "garlic" is garlic, not every fructan, and
+ * "lactose" is lactose, not all dairy, even though the label patterns tag
+ * the wider group too.
+ */
+function narrowTyped(text: string, groups: string[]): string[] {
+  let out = groups;
+  if (out.includes('garlic') || out.includes('onion')) out = out.filter(g => g !== 'fructans');
+  if (out.includes('lactose') && /lactose|milk sugar/.test(text)) out = out.filter(g => g !== 'milk');
+  if ((out.includes('sorbitol') || out.includes('mannitol')) && /sorbitol|mannitol|e42[01]/.test(text)) out = out.filter(g => g !== 'polyols');
+  return out;
+}
+
 export function fromFreeText(input: string, kind: AllergyKind): KnownAllergy[] {
   const t = input.trim().replace(/\s+/g, ' ');
   if (!t) return [];
-  const groups = groupsForIngredient('', t.toLowerCase());
+  const groups = narrowTyped(t.toLowerCase(), groupsForIngredient('', t.toLowerCase()));
   if (groups.length) return groups.map(g => ({ id: g, group: g, kind }));
   return [{ id: `text:${t.toLowerCase()}`, text: t, kind }];
 }

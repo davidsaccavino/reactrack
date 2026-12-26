@@ -33,7 +33,7 @@ if (!inputs.length) {
 // USDA's release name is in the file name, or for some files only in the folder's
 const release = (p: string) => (/\d{4}-\d{2}/.test(basename(p)) ? basename(p) : `${basename(dirname(resolve(p)))}/${basename(p)}`);
 const datasets = inputs.map(p => datasetFromJson(JSON.parse(readFileSync(p, 'utf8')), release(p)));
-const { file, check, groupCounts } = buildFoodFile(datasets, new Date().toISOString().slice(0, 10));
+const { file, check, groupCounts, sugars } = buildFoodFile(datasets, new Date().toISOString().slice(0, 10));
 mkdirSync(dirname(out), { recursive: true });
 const text = JSON.stringify(file);
 writeFileSync(out, text);
@@ -53,6 +53,10 @@ for (const ex of check.examples) {
   console.log(`  e.g. ${ex.name}`);
   for (const p of ex.parts) console.log(`       ${p.grams === null ? '   ? g' : `${String(Math.round(p.grams)).padStart(4)} g`}  ${p.name}`);
 }
+console.log('FODMAP sugars: name rules against USDA figures (single foods that have them)');
+console.log(`  lactose: ${sugars.lactose.measured} dairy foods measured, ${sugars.lactose.tagged} tagged, ${sugars.lactose.taggedLow} tagged under 1 g/100 g, ${sugars.lactose.untaggedHigh} untagged at 1 g or more`);
+console.log(`  excess fructose: ${sugars.fructose.measured} foods measured, ${sugars.fructose.tagged} tagged, ${sugars.fructose.taggedNoExcess} tagged without 0.5 g/100 g excess, ${sugars.fructose.untaggedExcess} untagged with it (and 2 g fructose or more)`);
+for (const ex of sugars.fructose.examples) console.log(`    untagged: ${ex}`);
 console.log('Foods per trigger group:');
 console.log('  ' + Object.entries(groupCounts).sort((a, b) => b[1] - a[1]).map(([g, n]) => `${g} ${n}`).join(', '));
 

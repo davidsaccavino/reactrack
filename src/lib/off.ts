@@ -1,7 +1,7 @@
 // Open Food Facts client + normalization into our Product shape.
 import type { Product, IngredientInfo, Nutriments } from '../types';
 import { servingWords } from './servings';
-import { groupsForIngredient, groupsForAllergenTags, GROUP_LABEL } from './triggers';
+import { groupsForIngredient, groupsForAllergenTags, groupsDroppedUnder, GROUP_LABEL } from './triggers';
 import { estimateTree, type EstNode, type NodeEstimate, type NutritionPanel } from './massEstimate';
 import { OFF_USER_AGENT } from './appInfo';
 import { isNative } from './platform';
@@ -83,6 +83,9 @@ function flattenNodes(nodes: IngNode[], est: Map<EstNode, NodeEstimate>): Leaf[]
     if (!n.children.length) { out.push({ node: n, groups: own, frac, source }); return; }
     const leaves = flattenNodes(n.children, est);
     if (!leaves.length) { out.push({ node: n, groups: own, frac, source }); return; }
+    // "cheddar cheese (milk, cultures)": the milk inside is no lactose source
+    const drop = groupsDroppedUnder(n.text).filter(g => !own.includes(g));
+    if (drop.length) for (const l of leaves) l.groups = l.groups.filter(g => !drop.includes(g));
     const missing = own.filter(g => !leaves.some(l => l.groups.includes(g)));
     if (missing.length) leaves[0].groups = [...new Set([...leaves[0].groups, ...missing])];
     out.push(...leaves);

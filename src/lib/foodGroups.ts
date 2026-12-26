@@ -15,7 +15,7 @@ const GLUTEN_FOODS = new RegExp(String.raw`\b(?:bread|breads|bagels?|buns?|rolls
 // Made without wheat, or with "flour" meaning corn or rice.
 const NOT_GLUTEN = /gluten.?free|\b(?:chicken|turkey|breast|beef|ham|pork|veal|lamb|bologna),? rolls?\b|\b(?:rice|corn|potato|sweet potato|shirataki|glass|cellophane|bean thread|konjac) (?:noodles?|crackers?|cakes?|pasta|tortillas?)\b|\b(?:noodles?|crackers?|cakes?|pasta|tortillas?), (?:rice|corn|potato)\b|\bcorn tortillas?\b|\brice cakes?\b|\bsushi\b|\bnon.?alcoholic\b|\bginger ale\b|\broot beer\b|\bpie filling\b|\bpie, crust removed\b/i;
 
-const MILK_FOODS = /\b(?:cheeses?|cheesecake|yogh?urts?|ice cream|ice milk|frozen yogh?urt|pudding|custard|kefir|milkshakes?|eggnog|latte|cappuccino|mocha|alfredo|queso|ricotta|mozzarella|parmesan|cheddar|brie|feta|gouda|provolone)\b/i;
+const MILK_FOODS = /\b(?:cheeses?|cheesecake|yogh?urts?|ice creams?|ice milk|frozen yogh?urt|pudding|custard|kefir|milkshakes?|eggnog|latte|cappuccino|mocha|alfredo|queso|ricotta|mozzarella|parmesan|cheddar|brie|feta|gouda|provolone)\b/i;
 // "Pudding, rice" contains milk; plant-based cheeses and milks don't.
 const NOT_MILK = /\b(?:soy|soya|rice|almond|oat|coconut|cashew|vegan|imitation|non.?dairy|dairy.?free|plant.?based|nondairy) (?:cheese|yogh?urt|ice cream|frozen dessert|milk|beverage)\b|\b(?:cheese|yogh?urt|milk|ice cream), (?:soy|almond|rice|oat|coconut|cashew|imitation|non.?dairy|vegan)\b|\bcream of tartar\b|\bcoconut cream\b|\bpeanut butter\b|\bcocoa butter\b/i;
 
@@ -27,6 +27,21 @@ const NOT_CAFFEINE = /\bdecaf|\bherbal\b|\bherb tea\b|\bcaffeine.?free\b|\bchamo
 
 const ALCOHOL_FOODS = /\b(?:wine|beer|ale|lager|vodka|whiskey|whisky|gin|rum|tequila|brandy|liqueur|cocktail|margarita|martini|sake|cider, hard|hard cider|daiquiri|mojito|sangria|mimosa)\b/i;
 const NOT_ALCOHOL = /\bnon.?alcoholic\b|\balcohol.?free\b|\broot beer\b|\bginger ale\b|\bwine vinegar\b|\bcooking wine\b|\bginger\b(?! beer)|\brum extract\b/i;
+
+// FODMAP subgroups by USDA name (sources in triggers.ts). Lactose: the
+// dairy foods that are sources of it, not hard cheese or butter.
+const LACTOSE_FOODS = /\b(?:milks?|yogh?urts?|ice creams?|ice milk|frozen yogh?urt|puddings?|custards?|kefir|milkshakes?|shakes?|eggnog|latte|cappuccino|mocha|cream|creamer|half and half|buttermilk|whey|ricotta|cottage|cream cheese|mascarpone|neufchatel|queso fresco|alfredo|cheese sauce|macaroni and cheese|mac and cheese|fondue|cheesecake|evaporated|condensed)\b/i;
+const NOT_LACTOSE = /\blactose.?(?:free|reduced)|\blactaid\b|\bghee\b|\bbutter\b(?!milk)|\bcheese, (?:cheddar|parmesan|swiss|gouda|gruyere|edam|provolone|romano|blue|brie|camembert|mozzarella|monterey|colby|muenster|fontina|feta|limburger|roquefort|tilsit|caraway|gjetost|port de salut)\b|\bcream of tartar\b|\bice cream cones?\b/i;
+// Wheat, rye and barley foods are fructan sources, apart from those brewed
+// or fermented long enough to break the fructans down, and pure gluten.
+const NOT_FRUCTANS = /\b(?:beer|ale|lager|soy sauce|(?<!includes )sourdough|seitan|wheat gluten|gluten, wheat|miso)\b/i;
+// Edible-podded peas (snow peas) are a mannitol source.
+const MANNITOL_NAMES = /\bpeas, edible.podded\b/i;
+const SORBITOL_NAMES = /\blitchis?\b|\blongans?\b/i;
+// Named after a fruit without being one.
+const NOT_THE_FRUIT = /\b(?:prickly pears?|rose.apples?|custard.apples?|sugar.apples?|seeds?, watermelon|watermelon seeds?|balsam.pear|pear, balsam)\b/i;
+// Ripened cheeses and preserved fish are histamine sources (Maintz & Novak 2007).
+const HISTAMINE_FOODS = /\bcheese, (?:cheddar|parmesan|swiss|gouda|gruyere|edam|provolone|romano|blue|brie|camembert|fontina|limburger|roquefort|muenster|tilsit)\b|\bfish\b.*\b(?:canned|smoked|pickled|dried|salted|kippered)\b|\b(?:tuna|herring|salmon)\b.*\b(?:canned|smoked|pickled|kippered)\b|\bsausage\b.*\bdry\b/i;
 
 const sorted = (s: Set<string>) => [...s].sort();
 
@@ -49,6 +64,17 @@ export function usdaNameGroups(name: string): string[] {
   if (NOT_ALCOHOL.test(n)) out.delete('alcohol');
   // Beer and ale are made with barley.
   if (out.has('alcohol') && /\b(?:beer|ale|lager)\b/.test(n) && !/gluten.?free/.test(n)) out.add('gluten');
+  // FODMAP subgroups
+  if (out.has('milk') && LACTOSE_FOODS.test(n)) out.add('lactose');
+  if (!out.has('milk') || NOT_LACTOSE.test(n)) out.delete('lactose');
+  if (out.has('gluten') && !NOT_FRUCTANS.test(n)) out.add('fructans');
+  if (NOT_FRUCTANS.test(n) && !/\b(?:onions?|garlic|leeks?|shallots?|inulin|chicory|artichokes?)\b/.test(n)) out.delete('fructans');
+  if (!out.has('gluten') && out.has('fructans') && NOT_GLUTEN.test(n) && !/\b(?:onions?|garlic|leeks?|shallots?|inulin|chicory|artichokes?|wheat|rye|barley)\b/.test(n)) out.delete('fructans');
+  if (NOT_THE_FRUIT.test(n)) for (const g of ['fructose', 'sorbitol', 'mannitol', 'polyols']) out.delete(g);
+  if (MANNITOL_NAMES.test(n)) out.add('mannitol');
+  if (SORBITOL_NAMES.test(n)) out.add('sorbitol');
+  if (out.has('sorbitol') || out.has('mannitol')) out.add('polyols');
+  if (HISTAMINE_FOODS.test(n)) out.add('histamine');
   return sorted(out);
 }
 

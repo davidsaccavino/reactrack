@@ -186,6 +186,12 @@ export { fmtGrams } from './lib/format';
 
 /** The second line under a meal in lists: its amount, or how it was logged. */
 export function eatDetail(e: EatEvent): string {
+  const days = e.cookedAt != null ? Math.round((e.timestamp - e.cookedAt) / 86_400_000) : 0;
+  const left = days >= 1 ? ` · leftovers, ${days === 1 ? '1 day' : `${days} days`} old` : '';
+  return eatDetailCore(e) + left;
+}
+
+function eatDetailCore(e: EatEvent): string {
   if (e.food) return foodAmountText(e);
   if (e.quick) {
     const names = Object.keys(e.exposures).map(g => groupName(g).toLowerCase());

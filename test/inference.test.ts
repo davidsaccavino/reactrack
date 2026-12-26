@@ -199,7 +199,9 @@ const model = trainModel(planted.eats, planted.reactions);
   const withMay = prod({ gluten: 10 }, { ingredientsText: 'oats, sugar. May contain peanuts and tree nuts.' });
   check('label "may contain" statement read as traces', traceGroups(withMay).includes('peanut') && traceGroups(withMay).includes('tree_nut'),
     traceGroups(withMay).join(','));
-  check('typed "lactose" maps to dairy', fromFreeText('lactose', 'suspected')[0]?.group === 'milk');
+  check('typed "lactose" maps to lactose, not all dairy', fromFreeText('lactose', 'suspected').map(a => a.group).join() === 'lactose');
+  check('typed "garlic" maps to garlic only', fromFreeText('garlic', 'suspected').map(a => a.group).join() === 'garlic');
+  check('typed "milk" maps to dairy and lactose', fromFreeText('milk', 'suspected').map(a => a.group).sort().join() === 'lactose,milk');
   check('typed unknown food kept as text', fromFreeText('Kiwi', 'diagnosed')[0]?.text === 'Kiwi');
   check('stored allergies validated', parseAllergies([{ id: 'milk', group: 'milk', kind: 'suspected' }, { id: 'x', kind: 'bogus' }, 7]).length === 1);
 }

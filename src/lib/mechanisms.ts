@@ -36,7 +36,7 @@ export const MECHANISMS: Record<string, Kinds> = {
   sulfites: ALL,
   // Carbohydrates that ferment in the gut: gut, and the fatigue that comes with it.
   // Garlic and onion can also be allergens.
-  fructose: GUT_TIRED, polyols: GUT_TIRED, fructans: GUT_TIRED, gos_legumes: GUT_TIRED, lactose: GUT_TIRED,
+  fructose: GUT_TIRED, polyols: GUT_TIRED, sorbitol: GUT_TIRED, mannitol: GUT_TIRED, fructans: GUT_TIRED, gos_legumes: GUT_TIRED, lactose: GUT_TIRED,
   garlic: ALL, onion: ALL,
   // Additives
   carrageenan: GUT, gums: GUT, emulsifiers: GUT, phosphates: GUT,
@@ -47,6 +47,7 @@ export const MECHANISMS: Record<string, Kinds> = {
   artificial_sweeteners: ALL,  // hives are reported too
   // Amines and stimulants
   histamine: ALL, alcohol: ALL,
+  leftover: ALL,              // histamine builds up in cooked food kept for days
   caffeine: GUT_TIRED, cocoa: ALL,  // cocoa: also skin (nickel, allergy)
   // Whole-food sensitivities
   // tomato and citrus also free histamine, and citrus is a common headache report
