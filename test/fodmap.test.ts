@@ -2,9 +2,17 @@
 // the FODMAP total, and the engine on whole-food users.
 // Run: npx tsx test/fodmap.test.ts
 //
-// Before and after (this branch vs main) is measured by
-// test/sim/fodmapBeforeAfter.ts; the rates checked here are the "after" side
-// with fewer users, so they leave room.
+// Before and after is measured by test/sim/fodmapBeforeAfter.ts; the rates
+// checked here are the "after" side with fewer users, so they leave room.
+// Measured against main at 7f4b270, 150 users per case, 60 days (named by
+// its own group, before -> after): lactose 0 -> 92% (94% before only as
+// "milk"), wheat/onion/garlic fructans 0 -> 100% (77% before also blamed
+// something unrelated), excess fructose 0 -> 100%, sorbitol 0 -> 89%,
+// mannitol 0 -> 99%, leftovers 0 -> 100%; milk protein 91 -> 95%, gluten
+// 100 -> 99%, no trigger 1% -> 1%. With HARD=1 (reactions half the time, 40
+// days, half the days checked in): lactose 0 -> 34%, fructans 0 -> 59%,
+// fructose 0 -> 38%, sorbitol 0 -> 38%, mannitol 0 -> 11%, leftovers 0 -> 23%,
+// gluten 69 -> 60%, milk protein 11 -> 9%, no trigger 2% -> 3%.
 import { usdaNameGroups } from '../src/lib/foodGroups';
 import { singleFoodGroups, type FdcFood } from '../src/lib/foodBuild';
 import { trainModel, loadTotals, withLeftover, leftoverDays, fodmapPart, LOAD_KEYS } from '../src/lib/inference';
