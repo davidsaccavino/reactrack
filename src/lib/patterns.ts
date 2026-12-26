@@ -25,7 +25,7 @@ const CUT_BACK = 'Whether eating less of these foods for a while, then adding th
 const KEEP_EATING_GRAINS = 'Keep eating wheat, barley and rye until the doctor has looked at this: some tests need them in the diet, '
   + 'and cutting them out first can make a test come back falsely negative.';
 const IGE_ALLERGENS = new Set(['egg', 'soy', 'peanut', 'tree_nut', 'sesame', 'fish', 'shellfish', 'mustard', 'celery', 'lupin']);
-const SMALL_CARBS = new Set(['polyols', 'fructans', 'gos_legumes', 'garlic', 'onion']);
+const SMALL_CARBS = new Set(['polyols', 'sorbitol', 'mannitol', 'fructans', 'gos_legumes', 'garlic', 'onion']);
 
 function infoFor(group: string, c: SymptomClass): Info {
   const skin = c === 'skin';
@@ -39,7 +39,9 @@ function infoFor(group: string, c: SymptomClass): Info {
   if (IGE_ALLERGENS.has(group)) return skin
     ? { ask: [ALLERGIST], cautions: [EMERGENCY] }
     : { ask: [ALLERGIST] };
+  if (group === 'lactose') return { ask: [TESTS, 'Whether a supervised trial of lactose-free dairy makes sense'] };
   if (group === 'fructose') return { ask: [TESTS, TRIAL] };
+  if (group === 'leftover') return { ask: ['Whether eating food freshly cooked, or frozen soon after cooking, for a while makes sense'] };
   if (SMALL_CARBS.has(group)) return { ask: [CUT_BACK] };
   if (group === 'artificial_sweeteners') return { ask: [TRIAL] };
   if (group === 'histamine') return {

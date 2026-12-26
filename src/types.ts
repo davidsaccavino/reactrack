@@ -79,11 +79,18 @@ export interface EatEvent {
   // before that (quick: true, a nominal 1 g per group) are brought up to this
   // form by upgradeFoodMeal.
   food?: FoodRef;
+  // When the food was cooked, if earlier than it was eaten (leftovers). The
+  // engine counts a meal cooked a day or more before as leftovers, and one
+  // cooked two days or more before as histamine-rich too (lib/inference.ts).
+  cookedAt?: number;
   // Set by the engine on its working copy, never stored: groups whose amount
   // in this meal isn't known (see FoodRef.rough), and whether it holds a food
   // from the food list, whose additives aren't known (see ADDITIVE_GROUPS).
   rough?: string[];
   openAdditives?: boolean;
+  // Set by the engine on its working copy: groups this meal may hold that
+  // it doesn't list (a food-list meal mapped before a group was added).
+  openGroups?: string[];
   // Set by the engine on its working copy, never stored: the meal's (or the
   // sitting's) calories and grams of fat, fiber and sugars, by meal-pattern
   // key (see MEAL_KEYS), when known.
@@ -103,6 +110,9 @@ export interface FoodRef {
   // name ("Garlic bread": garlic and gluten), which the file can only mark as
   // all of each. The meal counts for and against them, but not by amount.
   rough?: string[];
+  // triggers.ts MAPPING_VERSION the groups were mapped with (unset before 6).
+  // Groups added or widened since aren't known to be absent from an older meal.
+  mv?: number;
 }
 
 /** A saved meal or recipe: several foods with amounts, logged in one tap. */
@@ -123,6 +133,7 @@ export interface RecipeItem {
   foodId: string;             // USDA FoodData Central id
   nutrition: MealNutrients;   // for these grams
   groups: Record<string, number>;
+  mv?: number;                // mapping version of `groups` (see FoodRef.mv)
 }
 
 /** One meal's calories (kcal) and macros (grams). Macros are optional. */

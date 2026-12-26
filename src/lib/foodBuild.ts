@@ -142,6 +142,38 @@ export function portionsOf(food: FdcFood, kind: FdcDataset['kind']): [string, nu
   return out;
 }
 
+// ---------- FODMAP sugars USDA measured ----------
+
+/** A nutrient's amount per 100 g by FDC number, when the food has it. */
+function amountOf(food: FdcFood, num: string): number | undefined {
+  for (const n of food.foodNutrients ?? []) if (n.nutrient?.number === num && typeof n.amount === 'number' && Number.isFinite(n.amount)) return n.amount;
+  return undefined;
+}
+
+/** Lactose (FDC 213), fructose (212) and glucose (211), g per 100 g, where USDA measured them. */
+export function sugarsOf(food: FdcFood): { lactose?: number; fructose?: number; glucose?: number } {
+  return { lactose: amountOf(food, '213'), fructose: amountOf(food, '212'), glucose: amountOf(food, '211') };
+}
+
+// A dairy food USDA measured with less than this much lactose (g/100 g) is
+// a low-lactose one (hard cheese, butter); one with this much or more holds it.
+const LACTOSE_MIN = 1;
+
+/**
+ * A single food's groups: by name, then lactose set by USDA's own lactose
+ * figure where it has one, so a cheese or milk the name rules guess wrong
+ * about follows the measurement.
+ */
+export function singleFoodGroups(food: FdcFood): string[] {
+  const groups = new Set(usdaNameGroups(food.description));
+  const { lactose } = sugarsOf(food);
+  if (groups.has('milk') && lactose !== undefined && !/lactose.?(?:free|reduced)/i.test(food.description)) {
+    if (lactose >= LACTOSE_MIN) groups.add('lactose');
+    else groups.delete('lactose');
+  }
+  return [...groups].sort();
+}
+
 // ---------- trigger groups ----------
 
 export interface DishCheck {
@@ -161,7 +193,16 @@ const gramsOfInput = (i: FdcInputFood): number | null => {
 };
 
 /** Build the app's food file from FDC datasets, and report on the survey dishes' ingredient weights. */
-export function buildFoodFile(datasets: FdcDataset[], built: string): { file: FoodFile; check: DishCheck; groupCounts: Record<string, number> } {
+/**
+ * How the name rules for lactose and excess fructose agree with USDA's own
+ * sugar figures, over single foods that have them (for the build report).
+ */
+export interface SugarCheck {
+  lactose: { measured: number; tagged: number; taggedLow: number; untaggedHigh: number };
+  fructose: { measured: number; tagged: number; taggedNoExcess: number; untaggedExcess: number; examples: string[] };
+}
+
+export function buildFoodFile(datasets: FdcDataset[], built: string): { file: FoodFile; check: DishCheck; groupCounts: Record<string, number>; sugars: SugarCheck } {
   const kindIndex = { foundation: 0, sr: 1, survey: 2 } as const;
   // ingredient codes: SR NDB numbers and FNDDS food codes
   const byNdb = new Map<string, FdcFood>();
@@ -181,7 +222,7 @@ export function buildFoodFile(datasets: FdcDataset[], built: string): { file: Fo
     const inputs = f.inputFoods ?? [];
     let res: Record<string, number>;
     if (!inputs.length || visiting.has(f.fdcId)) {
-      res = wholeFood(usdaNameGroups(f.description));
+      res = wholeFood(singleFoodGroups(f));
     } else {
       visiting.add(f.fdcId);
       const parts: (DishPart & { name: string; known: boolean })[] = inputs.map(i => {
@@ -241,11 +282,35 @@ export function buildFoodFile(datasets: FdcDataset[], built: string): { file: Fo
       foods.push([f.fdcId, kindIndex[d.kind], f.description.trim(), nutrientsOf(f), portionsOf(f, d.kind), pairs]);
     }
   }
+  const sugars: SugarCheck = {
+    lactose: { measured: 0, tagged: 0, taggedLow: 0, untaggedHigh: 0 },
+    fructose: { measured: 0, tagged: 0, taggedNoExcess: 0, untaggedExcess: 0, examples: [] },
+  };
+  for (const d of datasets) for (const f of d.foods) {
+    if (!f.description || f.inputFoods?.length) continue;
+    const g = singleFoodGroups(f);
+    const { lactose, fructose, glucose } = sugarsOf(f);
+    if (lactose !== undefined && g.includes('milk')) {
+      sugars.lactose.measured++;
+      if (g.includes('lactose')) { sugars.lactose.tagged++; if (lactose < LACTOSE_MIN) sugars.lactose.taggedLow++; }
+      else if (lactose >= LACTOSE_MIN) sugars.lactose.untaggedHigh++;
+    }
+    if (fructose !== undefined && glucose !== undefined) {
+      sugars.fructose.measured++;
+      // excess: at least 0.5 g more fructose than glucose per 100 g
+      const excess = fructose - glucose >= 0.5;
+      if (g.includes('fructose')) { sugars.fructose.tagged++; if (!excess) sugars.fructose.taggedNoExcess++; }
+      else if (excess && fructose >= 2) {
+        sugars.fructose.untaggedExcess++;
+        if (sugars.fructose.examples.length < 15) sugars.fructose.examples.push(`${f.description} (${fructose} fructose, ${glucose} glucose)`);
+      }
+    }
+  }
   return {
     file: {
       v: 1, mappingVersion: MAPPING_VERSION, built, releases: datasets.map(d => d.release),
       nutrients: [...FOOD_NUTRIENTS], groups: groupKeys, foods,
     },
-    check, groupCounts,
+    check, groupCounts, sugars,
   };
 }

@@ -27,6 +27,7 @@ export interface GenericFood {
   per100: Partial<Record<FoodNutrient, number>>;  // grams, except kcal and sodium and caffeine (mg)
   portions: Portion[];        // USDA's household measures, one unit each
   groups: Record<string, number>;  // share of its mass in each trigger group (0-1)
+  mv?: number;                // the file's mapping version
 }
 
 /** One food in the file: [id, source, name, nutrients per 100 g, portions, groups]. */
@@ -56,7 +57,7 @@ export function decodeFoods(file: FoodFile): GenericFood[] {
     return {
       id: String(id), source: SOURCES[src] ?? 'sr', name, per100,
       portions: portions.map(([unit, grams]) => ({ unit, grams })),
-      groups,
+      groups, mv: file.mappingVersion,
     };
   });
 }
@@ -355,7 +356,7 @@ export function upgradeFoodMeal(e: EatEvent): EatEvent {
 export function foodMeal(food: GenericFood, amount: number, unit: string, t: number): EatEvent {
   const grams = gramsFor(food, amount, unit);
   const rough = roughGroups(food.groups);
-  const ref: FoodRef = { source: 'usda', id: food.id, amount, unit, groups: { ...food.groups }, ...(rough.length ? { rough } : {}) };
+  const ref: FoodRef = { source: 'usda', id: food.id, amount, unit, groups: { ...food.groups }, ...(rough.length ? { rough } : {}), ...(food.mv ? { mv: food.mv } : {}) };
   return {
     barcode: `usda:${food.id}`, productName: food.name, timestamp: t,
     portionGrams: Math.round(grams * 10) / 10,
@@ -367,7 +368,7 @@ export function foodMeal(food: GenericFood, amount: number, unit: string, t: num
 /** A recipe item for `amount` of `unit` of a food. */
 export function recipeItem(food: GenericFood, amount: number, unit: string): RecipeItem {
   const grams = gramsFor(food, amount, unit);
-  return { name: food.name, grams: Math.round(grams * 10) / 10, amount, unit, foodId: food.id, nutrition: foodNutrients(food, grams), groups: { ...food.groups } };
+  return { name: food.name, grams: Math.round(grams * 10) / 10, amount, unit, foodId: food.id, nutrition: foodNutrients(food, grams), groups: { ...food.groups }, ...(food.mv ? { mv: food.mv } : {}) };
 }
 
 /** Totals for a whole recipe: grams, nutrients and each group's share of its mass. */
@@ -386,6 +387,12 @@ function recipeRough(items: RecipeItem[]): { rough: string[] } {
   return { rough: [...new Set(items.flatMap(i => roughGroups(i.groups)))].sort() };
 }
 
+/** A recipe's mapping version: its oldest food's. */
+function recipeMv(items: RecipeItem[]): { mv?: number } {
+  const mv = items.length ? Math.min(...items.map(i => i.mv ?? 0)) : 0;
+  return mv ? { mv } : {};
+}
+
 /** A meal entry for `servings` servings of a saved meal or recipe. */
 export function recipeMeal(r: Recipe & { id: number }, servings: number, t: number): EatEvent {
   const tot = recipeTotals(r.items);
@@ -395,7 +402,7 @@ export function recipeMeal(r: Recipe & { id: number }, servings: number, t: numb
     portionGrams: Math.round(tot.grams * k * 10) / 10,
     exposures: foodExposures(tot.groups, tot.grams * k),
     nutrition: scaleNutrients(tot.nutrition, k),
-    food: { source: 'recipe', id: String(r.id), amount: servings, unit: 'serving', groups: tot.groups, ...recipeRough(r.items) },
+    food: { source: 'recipe', id: String(r.id), amount: servings, unit: 'serving', groups: tot.groups, ...recipeRough(r.items), ...recipeMv(r.items) },
   };
 }
 

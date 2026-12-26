@@ -111,8 +111,64 @@ export const ENGINE = {
 export const LOAD = {
   hours: 12,
   histamine: 'histamine',
-  fodmap: ['fructose', 'polyols', 'fructans', 'gos_legumes', 'garlic', 'onion'],
+  // every group that counts toward the FODMAP total
+  fodmap: ['lactose', 'fructose', 'polyols', 'sorbitol', 'mannitol', 'fructans', 'gos_legumes', 'garlic', 'onion'],
 };
+/**
+ * The FODMAP subgroups the total adds, each in the person's own servings.
+ * Nested groups count once: sorbitol and mannitol foods are polyols, and
+ * garlic and onion are fructans. A part is its main group's grams, or its
+ * subgroups' together where that's more (meals mapped before version 6 list
+ * garlic and onion without fructans).
+ */
+export const FODMAP_PARTS: Record<string, string[]> = {
+  lactose: ['lactose'], fructose: ['fructose'], polyols: ['polyols', 'sorbitol', 'mannitol'],
+  fructans: ['fructans', 'garlic', 'onion'], gos_legumes: ['gos_legumes'],
+};
+/** Grams of one FODMAP part in a meal (or product portion); `skip` leaves out groups whose amount is only a guess. */
+export function fodmapPart(exposures: Record<string, number>, part: string, skip?: string[]): number {
+  const [main, ...subs] = FODMAP_PARTS[part];
+  const v = (g: string) => (skip?.includes(g) ? 0 : exposures[g] ?? 0);
+  return Math.max(v(main), subs.reduce((a, g) => a + v(g), 0));
+}
+
+/**
+ * Leftovers: a meal cooked well before it was eaten. Histamine forms in
+ * cooked food kept in the fridge, mostly in fish and meat, and low-histamine
+ * advice is to eat food freshly cooked or frozen (Maintz & Novak 2007; storage
+ * studies vary by food, Sánchez-Pérez et al. 2018). How fast is not known
+ * well enough to put numbers on, so a leftover counts two ways the engine can
+ * test: as its own group from minHours after cooking, and as histamine-rich
+ * food from histamineDays on, so it adds to the histamine total.
+ */
+export const LEFTOVER = { key: 'leftover', minHours: 12, histamineDays: 2 };
+
+/** Whole days between cooking and eating (0 when fresh or not marked). */
+export function leftoverDays(e: Pick<EatEvent, 'timestamp' | 'cookedAt'>): number {
+  if (e.cookedAt == null || !Number.isFinite(e.cookedAt)) return 0;
+  const h = (e.timestamp - e.cookedAt) / HOUR;
+  return h >= LEFTOVER.minHours ? Math.max(1, Math.round(h / 24)) : 0;
+}
+
+/** A meal with its leftover groups added, by the grams eaten (nominal 1 g for a quick log). */
+export function withLeftover(e: EatEvent): EatEvent {
+  const days = leftoverDays(e);
+  if (!days || e.unscanned) return e;
+  const grams = e.quick || !(e.portionGrams > 0) ? 1 : e.portionGrams;
+  const exposures = { ...e.exposures, [LEFTOVER.key]: grams };
+  if (days >= LEFTOVER.histamineDays) exposures.histamine = Math.max(exposures.histamine ?? 0, grams);
+  const absent = e.absent?.filter(g => !(g in exposures));
+  // an old leftover is histamine-rich as a whole, so that amount is known even where the recipe's was a guess
+  const rough = e.rough?.filter(g => !(g === 'histamine' && days >= LEFTOVER.histamineDays));
+  return { ...e, exposures, ...(e.absent ? { absent } : {}), ...(e.rough ? { rough } : {}) };
+}
+
+/**
+ * Groups added (lactose, sorbitol, mannitol) or widened (fructans, excess
+ * fructose, sugar alcohols, histamine) in mapping version 6. A food-list
+ * meal mapped before then doesn't list them, but may hold them.
+ */
+export const NEW_IN_V6 = ['lactose', 'sorbitol', 'mannitol', 'fructans', 'fructose', 'polyols', 'histamine'];
 export const LOAD_KEYS = { histamine: 'load:histamine', fodmap: 'load:fodmap' } as const;
 export const LOAD_LABEL: Record<string, string> = {
   [LOAD_KEYS.histamine]: 'Histamine, total over the day',
@@ -320,9 +376,11 @@ function trainCore(
     // a meal's calories and macros (scanned labels, the food list), for meal patterns
     const nutAmts = e.nutrition && !e.unscanned && !e.quick ? mealPatternAmounts(e.nutrition) : {};
     const nut = Object.keys(nutAmts).length ? { nut: nutAmts } : {};
-    if (!e.food) return { ...e, ...nut };
+    if (!e.food) return withLeftover({ ...e, ...nut });
     const rough = roughOf(e);
-    return { ...e, ...nut, openAdditives: true, ...(rough.length ? { rough } : {}) };
+    // mapped before the FODMAP subgroups: they may be in it, unlisted
+    const open = (e.food.mv ?? 0) < 6 ? NEW_IN_V6.filter(g => !(e.exposures[g] > 0)) : [];
+    return withLeftover({ ...e, ...nut, openAdditives: true, ...(rough.length ? { rough } : {}), ...(open.length ? { openGroups: open } : {}) });
   });
   // The unit of analysis is the sitting, not the single food: foods eaten
   // together share one outcome, and counting them one by one would spread
@@ -436,6 +494,8 @@ function trainCore(
     if (partial[i]) return false;
     // a food from the food list: its additives aren't known
     if (eats[i].openAdditives && ADDITIVE_GROUPS.has(g)) return false;
+    // ...nor, if mapped before them, the newer FODMAP and histamine groups
+    if (eats[i].openGroups?.includes(g)) return false;
     // a rough guess: what it holds is known, only not how much of its rough groups
     return !(features[f].minGrams > 0 && !!eats[i].rough?.includes(g));
   };
@@ -1098,16 +1158,16 @@ interface Adjustment { c: number; groups: string[]; level: Uint8Array }
  */
 export function loadTotals(eats: EatEvent[], isQuick: Uint8Array): { values: Record<string, Float64Array>; scale: Record<string, number> } {
   const scale: Record<string, number> = {};
-  for (const g of [...LOAD.fodmap, LOAD.histamine]) {
-    const d = eats.filter((e, i) => !isQuick[i] && !e.unscanned && !e.rough?.includes(g) && (e.exposures[g] ?? 0) > 0)
-      .map(e => e.exposures[g]).sort((a, b) => a - b);
-    if (d.length) scale[g] = d[Math.floor(d.length / 2)];
-  }
   // a group whose amount is only a rough guess adds nothing
   const gr = (e: EatEvent, g: string) => (e.rough?.includes(g) ? 0 : (e.exposures[g] ?? 0));
+  const part = (e: EatEvent, p: string) => (p === LOAD.histamine ? gr(e, p) : fodmapPart(e.exposures, p, e.rough));
+  for (const p of [...Object.keys(FODMAP_PARTS), LOAD.histamine]) {
+    const d = eats.filter((e, i) => !isQuick[i] && !e.unscanned).map(e => part(e, p)).filter(v => v > 0).sort((a, b) => a - b);
+    if (d.length) scale[p] = d[Math.floor(d.length / 2)];
+  }
   const own = (e: EatEvent, key: string) => key === LOAD_KEYS.histamine
     ? gr(e, LOAD.histamine)
-    : LOAD.fodmap.reduce((a, g) => a + (scale[g] ? gr(e, g) / scale[g] : 0), 0);
+    : Object.keys(FODMAP_PARTS).reduce((a, p) => a + (scale[p] ? part(e, p) / scale[p] : 0), 0);
   const values: Record<string, Float64Array> = {};
   const win = LOAD.hours * HOUR;
   for (const key of Object.values(LOAD_KEYS)) {
@@ -1216,9 +1276,9 @@ function scoreProductCore(model: ModelState, product: Product, portionGrams: num
   const matches: Match[] = [];
   for (const s of model.suspects) for (const g of s.groups) {
     // a total across meals: this product adds to it if it has any of its groups
-    const parts = g === LOAD_KEYS.histamine ? [LOAD.histamine] : g === LOAD_KEYS.fodmap ? LOAD.fodmap : null;
+    const parts = g === LOAD_KEYS.histamine ? [LOAD.histamine] : g === LOAD_KEYS.fodmap ? Object.keys(FODMAP_PARTS) : null;
     if (parts) {
-      const grams = parts.reduce((a, x) => a + (exposures[x] ?? 0), 0);
+      const grams = g === LOAD_KEYS.histamine ? exposures[LOAD.histamine] ?? 0 : parts.reduce((a, x) => a + fodmapPart(exposures, x), 0);
       if (grams > 0) matches.push({ group: g, label: groupLabel(g), grams, suspect: s, partOfTotal: true });
       continue;
     }

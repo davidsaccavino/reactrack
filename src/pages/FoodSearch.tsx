@@ -22,8 +22,10 @@ const MAX_HITS = 20;
  * Search USDA generic foods and saved meals, pick an amount, and log it or
  * put it on a plate. A plate can be logged at once or saved as a meal.
  */
-export function FoodSearch({ time, weightUnit, eats, onDone }: {
+export function FoodSearch({ time, cooked, weightUnit, eats, onDone }: {
   time: () => number; weightUnit: Unit; eats: readonly EatEvent[]; onDone: () => void;
+  // leftovers: when the food was cooked, for a meal eaten at t (undefined when fresh)
+  cooked?: (t: number) => number | undefined;
 }) {
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState<FoodIndex | null>(null);
@@ -77,7 +79,7 @@ export function FoodSearch({ time, weightUnit, eats, onDone }: {
   const logPicked = async () => {
     if (!picked || !amountOk) return;
     const t = time();
-    const meal = picked.kind === 'food' ? foodMeal(picked.food, amt, unit, t) : recipeMeal(picked.recipe, amt, t);
+    const meal = withCooked(picked.kind === 'food' ? foodMeal(picked.food, amt, unit, t) : recipeMeal(picked.recipe, amt, t), cooked?.(t));
     const id = await db.eats.add(meal);
     if (picked.kind === 'recipe') await db.recipes.update(picked.recipe.id, { lastUsedAt: t });
     await noteUserWrite();
@@ -97,7 +99,7 @@ export function FoodSearch({ time, weightUnit, eats, onDone }: {
     if (!plate.length) return;
     const t = time();
     // Each food is its own entry, so each keeps its own amount and trigger groups.
-    const ids = await db.eats.bulkAdd(plate.map(it => plateMeal(it, t)), { allKeys: true }) as number[];
+    const ids = await db.eats.bulkAdd(plate.map(it => withCooked(plateMeal(it, t), cooked?.(t))), { allKeys: true }) as number[];
     await noteUserWrite();
     celebrate(plateBtn.current, `Logged ${plate.length} foods at ${fmtTime(t)}`, async () => { await db.eats.bulkDelete(ids); await noteUserWrite(); });
     setPlate([]);
@@ -235,13 +237,15 @@ export function FoodSearch({ time, weightUnit, eats, onDone }: {
 
 const roughRef = (groups: Record<string, number>) => { const r = roughGroups(groups); return r.length ? { rough: r } : {}; };
 
+const withCooked = (e: EatEvent, cookedAt: number | undefined): EatEvent => (cookedAt == null ? e : { ...e, cookedAt });
+
 /** A plate item as its own meal entry. */
 function plateMeal(it: RecipeItem, t: number): EatEvent {
   return {
     barcode: `usda:${it.foodId}`, productName: it.name, timestamp: t, portionGrams: it.grams,
     exposures: foodExposures(it.groups, it.grams),
     nutrition: it.nutrition,
-    food: { source: 'usda', id: it.foodId, amount: it.amount, unit: it.unit, groups: { ...it.groups }, ...roughRef(it.groups) },
+    food: { source: 'usda', id: it.foodId, amount: it.amount, unit: it.unit, groups: { ...it.groups }, ...roughRef(it.groups), ...(it.mv ? { mv: it.mv } : {}) },
   };
 }
 
