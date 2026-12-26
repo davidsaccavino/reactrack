@@ -513,7 +513,10 @@ function trainCore(
   const timeBin = Uint8Array.from(eats.map(e => Math.floor(new Date(e.timestamp).getHours() / 3)));
   // Other causes the person marked for the day (poor sleep, alcohol, pain
   // relievers, hard exercise): meals on such days are compared with each other.
-  const causeIdx: string[] = OTHER_CAUSES.filter(c => c !== 'illness');
+  // Only causes the person has actually marked get a column: one never used
+  // adds nothing to compare but would still be a free parameter in the model.
+  const usedCauses = new Set(checkins.flatMap(c => c.causes ?? []));
+  const causeIdx: string[] = OTHER_CAUSES.filter(c => c !== 'illness' && usedCauses.has(c));
   const causesOf = eats.map(e => (causesOn.get(dayKey(e.timestamp)) ?? []).filter(c => causeIdx.includes(c)).map(c => causeIdx.indexOf(c)));
   const anyCauses = causesOf.some(c => c.length);
   const baseBin = anyCauses ? Uint8Array.from(timeBin, (b, i) => b + (causesOf[i].length ? 8 : 0)) : timeBin;
