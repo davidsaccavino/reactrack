@@ -6,9 +6,10 @@
 // trigger that was planted.
 // Run: npx tsx test/calibration.test.ts
 //
-// Scan chances, measured with 400 users on meals the model didn't see
-// (trained on the first 70% of their days): 6/14/26/41/57/76% predicted vs
-// 8/16/23/40/70/77% seen.
+// Scan chances, measured with 1,200 users on meals the model didn't see
+// (trained on the first 70% of their days): 6/14/26/41/57/79% predicted vs
+// 8/15/23/38/59/79% seen. Before effect sizes came from their own wider fit
+// (BAYES.predictSlabSd), 57% and 76% predicted came true 64% and 80% of the time.
 //
 // Measured with 400 users: foods at 95% or more were the real trigger 95% of
 // the time, foods at 80-95% 76%, foods at 2-20% 2%. Suspects labelled Strong
@@ -106,6 +107,9 @@ check('every link has at least 3 meals followed by symptoms, and more often than
 const scanTop = scanBins[scanBins.length - 1];
 check('scan chances of 65% or more come true about as often as they say (within 10 points)', scanTop.n < 50 || Math.abs(scanTop.sum - scanTop.seen) <= 0.1 * scanTop.n,
   `${pct(scanTop.sum, scanTop.n)} predicted, ${pct(scanTop.seen, scanTop.n)} seen, ${scanTop.n} meals`);
+const scanHigh = scanBins.filter(b => b.lo >= 0.5).reduce((a, b) => ({ n: a.n + b.n, sum: a.sum + b.sum, seen: a.seen + b.seen }), { n: 0, sum: 0, seen: 0 });
+check('scan chances of 50% or more come true about as often as they say (within 4 points)', scanHigh.n < 50 || Math.abs(scanHigh.sum - scanHigh.seen) <= 0.04 * scanHigh.n,
+  `${pct(scanHigh.sum, scanHigh.n)} predicted, ${pct(scanHigh.seen, scanHigh.n)} seen, ${scanHigh.n} meals`);
 const top = bins[4], high = bins[3], low = bins[0];
 check('foods at 95% or more are the real trigger at least 85% of the time', top.real >= 0.85 * top.n, pct(top.real, top.n));
 check('foods at 80-95% are the real trigger at least 60% of the time', high.n < 5 || high.real >= 0.6 * high.n, pct(high.real, high.n));

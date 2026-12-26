@@ -155,7 +155,8 @@ export function AboutCard() {
         as calibration points, so they're rough by design.
       </p>
       <p className="muted small">
-        This is a pattern-finding tool, not a diagnosis. Correlations here can be
+        ReacTrack is not a medical device and does not diagnose, treat, cure or
+        prevent any disease or condition. It finds patterns in your logs. Correlations here can be
         confounded (stress, sleep, combinations). Suspected severe allergies
         (hives, swelling, trouble breathing) belong with an allergist, and this
         app must not be your safety mechanism for those.

@@ -1,0 +1,170 @@
+name: Release build
+
+# Builds the minified release version of the Android app, the way Play will see
+# it. Debug builds skip R8 (code shrinking), so a release build can break in
+# ways the debug APK never shows; this catches that before testers do.
+#
+# - Without upload-key secrets (every pull request until they're added): builds
+#   a release APK signed with a throwaway key made for this run, so it can be
+#   sideloaded for the phone checklist (docs/RELEASE-CHECKLIST.md). Each run's
+#   key is different, so uninstall the previous build before installing.
+# - With the four REACTRACK_UPLOAD_* secrets: signs with the real upload key and
+#   also builds the .aab bundle to upload to Play. See docs/RELEASE.md.
+
+on:
+  pull_request:
+    paths:
+      - 'android/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'capacitor.config.json'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+    inputs:
+      health_connect:
+        description: 'Include Health Connect (needs its Play declaration approved first)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Version code and Health Connect
+        # Version code goes up by one every run, so every bundle uploaded from
+        # here can be accepted by Play. The +100 leaves room below for hand-made
+        # builds. Health Connect stays out unless the run asks for it: its Play
+        # declaration has to be approved before a build that asks for weight.
+        env:
+          INCLUDE_HC: ${{ inputs.health_connect }}
+        run: |
+          echo "REACTRACK_VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_ENV"
+          if [ "$INCLUDE_HC" = "true" ]; then
+            echo "VITE_HEALTH_CONNECT=on" >> "$GITHUB_ENV"
+          else
+            echo "VITE_HEALTH_CONNECT=off" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Fetch Maven Central artifacts from Google's mirror
+        # Same as ci.yml: Maven Central rate-limits shared runners.
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/central-mirror.gradle <<'GRADLE'
+          def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          def addMirror = { RepositoryHandler repos ->
+            def r = repos.maven { name = 'CentralMirror'; url = mirrorUrl }
+            repos.remove(r)
+            repos.addFirst(r)
+          }
+          beforeSettings { settings -> addMirror(settings.pluginManagement.repositories) }
+          allprojects { project ->
+            addMirror(project.buildscript.repositories)
+            addMirror(project.repositories)
+          }
+          GRADLE
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap sync android
+
+      - name: Signing key
+        id: key
+        env:
+          KEYSTORE_B64: ${{ secrets.REACTRACK_UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.REACTRACK_UPLOAD_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.REACTRACK_UPLOAD_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.REACTRACK_UPLOAD_KEY_PASSWORD }}
+        run: |
+          ks="$RUNNER_TEMP/reactrack-signing.jks"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$ks"
+            echo "kind=upload" >> "$GITHUB_OUTPUT"
+            {
+              echo "REACTRACK_UPLOAD_STORE_PASSWORD=$STORE_PASSWORD"
+              echo "REACTRACK_UPLOAD_KEY_ALIAS=$KEY_ALIAS"
+              echo "REACTRACK_UPLOAD_KEY_PASSWORD=$KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "Signing with the upload key from repository secrets."
+          else
+            pw=$(openssl rand -hex 16)
+            echo "::add-mask::$pw"
+            keytool -genkeypair -keystore "$ks" -storepass "$pw" -keypass "$pw" \
+              -alias throwaway -keyalg RSA -keysize 2048 -validity 30 \
+              -dname "CN=ReacTrack test build, O=Not for Play" -noprompt
+            echo "kind=throwaway" >> "$GITHUB_OUTPUT"
+            {
+              echo "REACTRACK_UPLOAD_STORE_PASSWORD=$pw"
+              echo "REACTRACK_UPLOAD_KEY_ALIAS=throwaway"
+              echo "REACTRACK_UPLOAD_KEY_PASSWORD=$pw"
+            } >> "$GITHUB_ENV"
+            echo "No upload key secrets yet: signing with a throwaway key for sideloading only."
+          fi
+          echo "REACTRACK_UPLOAD_STORE_FILE=$ks" >> "$GITHUB_ENV"
+
+      - name: Gradle assembleRelease
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Gradle bundleRelease
+        if: steps.key.outputs.kind == 'upload'
+        working-directory: android
+        run: ./gradlew bundleRelease --no-daemon --stacktrace
+
+      - name: Check the release build
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          test -f "$apk"
+
+          # Health Connect: with it on, only READ_WEIGHT may reach the release
+          # manifest; with it off, no Health Connect permission at all.
+          merged=$(find android/app/build/intermediates -path '*merged_manifest*' -path '*elease*' -name AndroidManifest.xml | head -1)
+          echo "Merged manifest: $merged"
+          perms=$(grep -o 'android.permission.health.[A-Z_0-9]*' "$merged" | sort -u || true)
+          echo "Health Connect ($VITE_HEALTH_CONNECT): ${perms:-no permissions}"
+          if [ "$VITE_HEALTH_CONNECT" = "off" ]; then
+            test -z "$perms"
+            echo "Other Health Connect entries left by the plugin (they ask for nothing):"
+            grep -n -i 'health' "$merged" || true
+          else
+            test "$perms" = "android.permission.health.READ_WEIGHT"
+          fi
+
+          # A release build must not be debuggable (Play rejects it).
+          if grep -q 'android:debuggable="true"' "$merged"; then
+            echo "Release manifest is debuggable"; exit 1
+          fi
+
+          size=$(stat -c %s "$apk")
+          echo "Release APK: $size bytes ($((size / 1024 / 1024)) MiB), versionCode $REACTRACK_VERSION_CODE"
+
+          # The Open Food Facts contact is still a placeholder until David sets it.
+          if grep -rq 'CONTACT-PLACEHOLDER' src/lib/appInfo.ts; then
+            echo "::warning title=Contact placeholder::src/lib/appInfo.ts still sends CONTACT-PLACEHOLDER to Open Food Facts. Fill it in before uploading to Play."
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reactrack-release-apk-${{ steps.key.outputs.kind }}-key-hc-${{ env.VITE_HEALTH_CONNECT }}
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: steps.key.outputs.kind == 'upload'
+        with:
+          name: reactrack-release-bundle-hc-${{ env.VITE_HEALTH_CONNECT }}
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+
+      - name: Remove the key file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/reactrack-signing.jks"

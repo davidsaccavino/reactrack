@@ -4,10 +4,12 @@ export interface IngredientInfo {
   id: string;            // OFF taxonomy id (e.g. "en:wheat-flour") or slugified text
   text: string;          // display text
   rank: number;          // 0-based position in ingredient list
-  percentEstimate?: number; // OFF-provided percent estimate, if any
+  percentEstimate?: number; // percentage on the label, else OFF's own estimate (shown for reference only)
   massFrac: number;      // final estimated mass fraction (0..1)
   groups: string[];      // canonical trigger-group keys
-  estimateSource: 'off' | 'rank-model';
+  /** What bounded the amount: the label's percentage, the nutrition panel,
+   * Open Food Facts' bounds, or only the order and typical amounts. */
+  estimateSource: 'off' | 'rank-model' | 'label' | 'nutrition';
 }
 
 export interface Nutriments {
@@ -35,6 +37,9 @@ export interface Product {
   allergenTags: string[];  // OFF "en:milk" style tags
   traceTags?: string[];    // OFF "may contain" tags (undefined on products cached before they were kept)
   nutriments: Nutriments;
+  // vitamins and minerals per 100 g the label lists on Open Food Facts, in the
+  // units of lib/micros/nutrients.ts (undefined on products cached before they were kept)
+  micros?: Partial<Record<import('./lib/micros/nutrients').FileMicro, number>>;
   ingredientsText?: string; // raw text as printed
   fetchedAt: number;
   source: 'off' | 'manual';
@@ -74,11 +79,18 @@ export interface EatEvent {
   // before that (quick: true, a nominal 1 g per group) are brought up to this
   // form by upgradeFoodMeal.
   food?: FoodRef;
+  // When the food was cooked, if earlier than it was eaten (leftovers). The
+  // engine counts a meal cooked a day or more before as leftovers, and one
+  // cooked two days or more before as histamine-rich too (lib/inference.ts).
+  cookedAt?: number;
   // Set by the engine on its working copy, never stored: groups whose amount
   // in this meal isn't known (see FoodRef.rough), and whether it holds a food
   // from the food list, whose additives aren't known (see ADDITIVE_GROUPS).
   rough?: string[];
   openAdditives?: boolean;
+  // Set by the engine on its working copy: groups this meal may hold that
+  // it doesn't list (a food-list meal mapped before a group was added).
+  openGroups?: string[];
   // Set by the engine on its working copy, never stored: the meal's (or the
   // sitting's) calories and grams of fat, fiber and sugars, by meal-pattern
   // key (see MEAL_KEYS), when known.
@@ -98,6 +110,9 @@ export interface FoodRef {
   // name ("Garlic bread": garlic and gluten), which the file can only mark as
   // all of each. The meal counts for and against them, but not by amount.
   rough?: string[];
+  // triggers.ts MAPPING_VERSION the groups were mapped with (unset before 6).
+  // Groups added or widened since aren't known to be absent from an older meal.
+  mv?: number;
 }
 
 /** A saved meal or recipe: several foods with amounts, logged in one tap. */
@@ -118,6 +133,7 @@ export interface RecipeItem {
   foodId: string;             // USDA FoodData Central id
   nutrition: MealNutrients;   // for these grams
   groups: Record<string, number>;
+  mv?: number;                // mapping version of `groups` (see FoodRef.mv)
 }
 
 /** One meal's calories (kcal) and macros (grams). Macros are optional. */
@@ -135,7 +151,10 @@ export type PortionSize = 'small' | 'normal' | 'large';
 /** Symptom rate after smaller, middle and larger amounts of a suspect. */
 export interface DoseSteps {
   steps: { meals: number; followed: number }[];  // smaller, middle, larger
-  rising: boolean;            // symptoms clearly more common with more of it
+  rising: boolean;            // symptoms clearly more common with more of it, each bar up from the last
+  // The trend test passed, but only the larger amounts stand out: the two
+  // smaller bars aren't in order, and the larger one is clearly above both.
+  topOnly?: boolean;
   // 'amount': scanned meals split into thirds by grams of the food, at cuts[0]
   // and cuts[1]. 'size': quick logs, by the size the person picked.
   basis?: 'amount' | 'size';

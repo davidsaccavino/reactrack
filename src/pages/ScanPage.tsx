@@ -6,6 +6,7 @@ import { isNative } from '../lib/platform';
 import { scoreProduct } from '../lib/inference';
 import { GROUP_LABEL } from '../lib/triggers';
 import { fmtGrams, toLocalInput, fromLocalInput } from '../hooks';
+import { fmtNutrient, fmtShare } from '../lib/format';
 import type { Product, ModelState, RiskAssessment } from '../types';
 import { CLASS_LABEL } from '../types';
 import { checkProductAllergies, type KnownAllergy } from '../lib/allergies';
@@ -329,9 +330,20 @@ function Nutrients({ product }: { product: Product }) {
   if (items.length === 0) return null;
   return (
     <div className="muted small" style={{ marginTop: 10 }}>
-      Per 100 g: {items.map(([k, v]) => `${v}${k === 'kcal' ? '' : ' g'} ${k}`).join(' · ')}
+      Per 100 g: {items.map(([k, v]) => k === 'kcal' ? fmtNutrient(v, 'kcal') : `${fmtNutrient(v, 'g')} ${k}`).join(' · ')}
     </div>
   );
+}
+
+/** How the amounts were estimated, in a sentence. */
+function estimateNote(product: Product): string {
+  const has = (s: string) => product.ingredients.some(i => i.estimateSource === s);
+  const parts = ['the order on the label', 'typical amounts of additives and seasonings'];
+  if (has('label')) parts.unshift('percentages on the label');
+  if (has('nutrition')) parts.push('the nutrition facts');
+  if (has('off')) parts.push('Open Food Facts data');
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
+  return `Amounts are rough estimates from ${list}.`;
 }
 
 function IngredientList({ product, portion }: { product: Product; portion: number }) {
@@ -345,8 +357,7 @@ function IngredientList({ product, portion }: { product: Product; portion: numbe
         <div>
           <Nutrients product={product} />
           <div className="muted small" style={{ margin: '6px 0 8px' }}>
-            Amounts are rough estimates from the order on the label{product.ingredients.some(i => i.estimateSource === 'off')
-              ? ' and Open Food Facts data' : ''}.
+            {estimateNote(product)}
           </div>
           {product.ingredients.map(ing => (
             <div className="ing-row" key={`${ing.id}-${ing.rank}`}>
@@ -356,7 +367,7 @@ function IngredientList({ product, portion }: { product: Product; portion: numbe
                   <div className="ing-groups">{ing.groups.map(g => GROUP_LABEL[g] ?? g).join(', ')}</div>}
               </div>
               <div className="ing-mass">
-                {(ing.massFrac * 100).toFixed(1)}% · {fmtGrams(ing.massFrac * portion)}
+                {fmtShare(ing.massFrac)} · {fmtGrams(ing.massFrac * portion)}
               </div>
             </div>
           ))}

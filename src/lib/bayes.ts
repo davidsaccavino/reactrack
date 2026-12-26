@@ -26,7 +26,8 @@ export interface BayesInput {
   covs: number[][];           // per row: covariates it has (indices 0..nCov-1, value 1); the intercept is added
   nFeat: number;
   nCov: number;
-  priorInclusion: number;     // prior chance that any one food is in
+  // prior chance that any one food is in: one value for all, or one per food (by groupOf)
+  priorInclusion: number | ArrayLike<number>;
   groupOf?: Int32Array;       // per feature: the food it belongs to (features of one food share one prior chance)
   weight?: number;            // likelihood weight per row (below 1 when rows share symptoms)
   // When given, y is not fixed: each symptom is put down to one of the meals
@@ -49,6 +50,13 @@ export const BAYES = {
   burn: 100,
   thin: 4,
   slabSd: 2,                  // food effects on the log-odds scale: a trigger can raise the odds 50-fold
+  // The same fit again, with a wider bell curve, gives the samples that scan
+  // chances are read from. Each symptom is put down to one meal, so a meal's
+  // base chance is low (about 5%) and a real trigger's effect sits near the
+  // edge of slabSd: the chances it gives come out several points low. A wider
+  // curve shrinks effects less, but used for "is this food involved" it lets
+  // more chance pairings in, so it is kept to predictions.
+  predictSlabSd: 4,
   covSd: 1.5,
   interceptSd: 3,
   pgTerms: 12,
@@ -148,7 +156,7 @@ function backward(a: Float64Array, n: number, b: Float64Array): Float64Array {
   return x;
 }
 
-export function fitBayes(input: BayesInput, seed = 1): BayesFit {
+export function fitBayes(input: BayesInput, seed = 1, slabSd: number = BAYES.slabSd): BayesFit {
   const { feats, covs, nFeat, nCov, cands } = input;
   const y = Uint8Array.from(input.y);
   const w = input.weight ?? 1;
@@ -181,7 +189,7 @@ export function fitBayes(input: BayesInput, seed = 1): BayesFit {
   const priorPrec = new Float64Array(P);
   priorPrec[0] = 1 / BAYES.interceptSd ** 2;
   for (let c = 1; c < q; c++) priorPrec[c] = 1 / BAYES.covSd ** 2;
-  for (let c = q; c < P; c++) priorPrec[c] = 1 / BAYES.slabSd ** 2;
+  for (let c = q; c < P; c++) priorPrec[c] = 1 / slabSd ** 2;
 
   // Prior on foods, not features: a food is in with the prior chance, and a
   // food that is in has each of its features (any amount, larger amounts) in
@@ -192,9 +200,10 @@ export function fitBayes(input: BayesInput, seed = 1): BayesFit {
   const nGroups = Math.max(0, ...groupOf) + 1;
   const members: number[][] = Array.from({ length: nGroups }, () => []);
   groupOf.forEach((g, f) => members[g].push(f));
-  const pi = input.priorInclusion, rho = BAYES.featureGivenFood;
-  const logOddsAlone = members.map(m => {
-    const k = m.length;
+  const piIn = input.priorInclusion, rho = BAYES.featureGivenFood;
+  const piOf = (g: number) => (typeof piIn === 'number' ? piIn : piIn[g]);
+  const logOddsAlone = members.map((m, g) => {
+    const k = m.length, pi = piOf(g);
     const z = 1 - (1 - rho) ** k;
     return Math.log((pi * rho * (1 - rho) ** (k - 1)) / z) - Math.log(1 - pi);
   });
@@ -211,7 +220,7 @@ export function fitBayes(input: BayesInput, seed = 1): BayesFit {
   };
   // log prior of the whole in/out pattern of one food (for swap moves)
   const logPriorGroup = (g: number) => {
-    const m = members[g], k = m.length;
+    const m = members[g], k = m.length, pi = piOf(g);
     let s = 0; for (const f of m) s += gamma_[f];
     if (!s) return Math.log(1 - pi);
     return Math.log(pi) + s * Math.log(rho) + (k - s) * Math.log(1 - rho) - Math.log(1 - (1 - rho) ** k);

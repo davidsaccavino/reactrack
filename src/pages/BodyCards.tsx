@@ -2,14 +2,14 @@ import { useState } from 'react';
 import { noteUserWrite } from '../db';
 import { deleteWeighIn, saveNutrition, saveWeight, useBody, type BodyData } from '../hooks';
 import {
-  ACTIVITY_LEVELS, MIN_FULL_DAYS, cmFromFeetInches, dayNumber, dayString, feetInches, fmtRate, fmtWeight, roundKcal, trendSeries,
+  ACTIVITY_LEVELS, MIN_FULL_DAYS, cmFromFeetInches, dayNumber, dayString, feetInches, fmtRate, fmtWeight, roundKcal, trendSeries, waterSwing,
   type BodyProfile, type Sex, type WeightEntry,
 } from '../lib/energy';
 import { fmtKcal, fromKg, toKg, type NutritionSettings } from '../lib/nutrition';
 import {
   LIMIT_TEXT, MAX_GAIN_SHARE, MAX_LOSS_SHARE, goalKind, goalWeightProblem, minGoalKg, type Goal, type GoalKind,
 } from '../lib/target';
-import { projectWeight, weeksByPlan } from '../lib/projection';
+import { projectFromModel, projectWeight, weeksByPlan } from '../lib/projection';
 import { localDay } from '../lib/vizData';
 import Icon from '../components/Icon';
 
@@ -227,7 +227,9 @@ function ProjectionCard({ settings, b }: { settings: NutritionSettings; b: BodyD
   const g = settings.goal;
   const kind = g ? goalKind(g) : undefined;
   const goalKg = g?.goalKg !== undefined && kind !== 'maintain' ? g.goalKg : undefined;
-  const p = projectWeight(trend, b.today, goalKg);
+  // From the energy model when there is an estimate, else the trend line carried forward.
+  const p = b.estimate ? projectFromModel(b.estimate.filter, b.today, waterSwing(b.weights, b.today), goalKg) : projectWeight(trend, b.today, goalKg);
+  const model = p.basis === 'model';
   const dir = kind === 'lose' ? -1 : kind === 'gain' ? 1 : 0;
   // Once the trend would pass the goal weight, the target holds it there instead.
   const pastGoal = (kg: number) => goalKg !== undefined && b.target && dir !== 0 && (kg - goalKg) * dir > 0;
@@ -240,7 +242,9 @@ function ProjectionCard({ settings, b }: { settings: NutritionSettings; b: BodyD
   return (
     <div className="card">
       <div className="field-label">Where you're headed</div>
-      <div className="small">At your current pace ({fmtRate(trend.slope, unit)}), your trend weight would be about:</div>
+      <div className="small">{model
+        ? `If you keep eating about as you have been (${fmtRate(p.ratePerWeek / 7, unit)} for now), your trend weight would be about:`
+        : `At your current pace (${fmtRate(trend.slope, unit)}), your trend weight would be about:`}</div>
       <div className="proj-list">
         {p.points.map(pt => (
           <div key={pt.weeks} className="proj-row">
@@ -257,13 +261,17 @@ function ProjectionCard({ settings, b }: { settings: NutritionSettings; b: BodyD
         {pg.pace === 'reached' ? `You're at your goal weight of ${goalW}.`
           : pg.pace === 'away' ? `Your trend isn't moving toward ${goalW} yet. A new target takes a week or two to show on the scale.`
           : pg.pace === 'slow' ? `At this pace, ${goalW} is more than a year away.`
+          : pg.pace === 'levels_off' ? `Eating as you have been, your weight would likely level off${p.levelOff !== undefined ? ` around ${fmtWeight(p.levelOff, unit)}` : ''}, before reaching ${goalW}.`
           : pg.late !== undefined ? `At this pace you'd reach ${goalW} around ${shortDay(dayString(pg.day!))}, likely between ${shortDay(dayString(pg.early!))} and ${shortDay(dayString(pg.late))}.`
           : `At this pace you'd reach ${goalW} around ${shortDay(dayString(pg.day!))}. It could take a good deal longer, but likely not before ${shortDay(dayString(pg.early!))}.`}
       </p>}
       {planWeeks !== undefined && Number.isFinite(planWeeks) && planWeeks <= 104 && (
         <p className="small">Eating to your target ({fmtRate(planRate / 7, unit)}, easing off near the end), you'd get there around {shortDay(dayString(b.today + Math.round(planWeeks * 7)))}.</p>
       )}
-      <p className="muted small">This carries your trend line forward. About 4 times in 5, the trend you see later lands inside these ranges. Paces often slow over the weeks, so dates are rougher than weights.</p>
+      <p className="muted small">{model
+        ? 'This uses your energy estimate and what you usually eat. The pace slows as your weight changes, because a lighter body uses less energy and a heavier one more.'
+        : 'This carries your trend line forward. Add your height, age and activity for a projection that allows for the pace slowing.'}
+        {' '}About 4 times in 5, the trend you see later lands inside these ranges. Dates are rougher than weights.</p>
     </div>
   );
 }

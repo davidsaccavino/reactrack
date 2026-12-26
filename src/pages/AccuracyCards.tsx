@@ -7,7 +7,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db, noteUserWrite } from '../db';
 import type { DoseSteps, ModelState, RiskPrediction, SymptomClass, TestSuggestion } from '../types';
 import type { Threshold } from '../lib/threshold';
-import { everyday, servingUnit, thirdsLabels } from '../lib/servings';
+import { doseNote, servingUnit, stepWords, thirdsLabels } from '../lib/servings';
 import { CLASS_LABEL } from '../types';
 import { checkProductAllergies, type KnownAllergy } from '../lib/allergies';
 import { planGuidedTests, testProgress, type GuidedTest } from '../lib/guided';
@@ -19,6 +19,7 @@ const CLASS_ICON: Record<SymptomClass, IconName> = { gi: 'gut', skin: 'skin', ne
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** "Milk / dairy" -> "milk / dairy" mid-sentence, keeping acronyms like "MSG". */
 const lowerName = (s: string) => /^[A-Z]{2}/.test(s) ? s : lower(s);
 // what to call a food, or a total built up over the day, in a sentence
@@ -98,24 +99,29 @@ export function DoseBars({ dose, groups }: { dose: DoseSteps; groups: string[] }
   const eats = useEats();
   const rates = dose.steps.map(s => s.followed / s.meals);
   const top = Math.max(...rates, 0.01);
-  let names = ['Smaller', 'Middle', 'Larger'], caption = '';
+  let names = ['Smaller', 'Middle', 'Larger'], caption = '', named = false;
   if (dose.basis === 'size') {
     names = ['Less than usual', 'Usual', 'More than usual'];
     caption = 'By the size you picked when logging';
+    named = true;
   } else if (dose.cuts && eats) {
     const unit = servingUnit(groups, dose.cuts[1], eats);
-    if (unit) ({ labels: names, caption } = thirdsLabels(dose.cuts, unit));
+    if (unit) { ({ labels: names, caption } = thirdsLabels(dose.cuts, unit)); named = true; }
   }
+  const note = doseNote(dose, named ? names[2] : undefined);
+  // colour the bars that carry the finding: all when they climb, the top one when only it stands out
+  const lit = (i: number) => dose.rising || (dose.topOnly && i === 2);
+  const meals = (n: number) => `${n} ${n === 1 ? 'meal' : 'meals'}`;
   return (
     <div className="dose" role="img"
-      aria-label={`How often symptoms followed: ${rates.map((r, i) => `${names[i]}, ${pct(r)}`).join('; ')}${caption ? ` (${lower(caption)})` : ''}${dose.rising ? '. More of it, more often.' : ''}`}>
+      aria-label={`How often symptoms followed: ${rates.map((r, i) => `${names[i]}, ${pct(r)} of ${meals(dose.steps[i].meals)}`).join('; ')}${caption ? ` (${lower(caption)})` : ''}. ${note}`}>
       <div className="dose-bars" aria-hidden="true">
         {rates.map((r, i) => (
-          <span key={i}><i style={{ height: `${Math.max(4, (r / top) * 100)}%` }} className={dose.rising ? 'up' : ''} /><b>{pct(r)}</b><em>{names[i]}</em></span>
+          <span key={i}><i style={{ height: `${Math.max(4, (r / top) * 100)}%` }} className={lit(i) ? 'up' : ''} /><b>{pct(r)}</b><em>{names[i]}</em><small>{meals(dose.steps[i].meals)}</small></span>
         ))}
       </div>
       {caption && <div className="dose-caption small" aria-hidden="true">{caption}</div>}
-      <div className="muted small">{dose.rising ? 'More of it, more often: a sign the link is real.' : 'How often symptoms followed smaller and larger amounts.'}</div>
+      <div className="muted small">{note}</div>
     </div>
   );
 }
@@ -126,7 +132,7 @@ export function ThresholdStep({ th, groups, symptom }: { th: Threshold; groups: 
   if (!eats) return null;
   const unit = servingUnit(groups, th.from, eats);
   if (!unit) return null;
-  const upTo = everyday(th.upTo, unit), from = everyday(th.from, unit);
+  const words = stepWords(th.upTo, th.from, unit);
   // log amount axis from a third of the smallest to three times the largest amount shown
   const x0 = Math.log(Math.min(th.upTo, th.lo) / 3), x1 = Math.log(Math.max(th.from, th.hi) * 3);
   const X = (g: number) => 8 + (284 * (Math.log(g) - x0)) / (x1 - x0);
@@ -135,8 +141,8 @@ export function ThresholdStep({ th, groups, symptom }: { th: Threshold; groups: 
   const xs = X(th.grams);
   return (
     <div className="threshold" role="img"
-      aria-label={`Symptoms start from about ${from}. Up to ${upTo}: ${pct(th.below)} of meals. From ${from}: ${pct(th.above)}.`}>
-      <div className="th-head"><Icon name="alert" size={16} /> Symptoms start from about {from}</div>
+      aria-label={`Symptoms start from ${words.head}. ${upper(words.below)}: ${pct(th.below)} of meals. ${upper(words.above)}: ${pct(th.above)}.`}>
+      <div className="th-head"><Icon name="alert" size={16} /> Symptoms start from {words.head}</div>
       <svg viewBox="0 0 300 64" aria-hidden="true" preserveAspectRatio="none">
         <rect className="th-band" x={X(th.lo)} y={4} width={Math.max(2, X(th.hi) - X(th.lo))} height={56} rx={4} />
         <line className="th-axis" x1={8} x2={292} y1={60} y2={60} />
@@ -144,8 +150,8 @@ export function ThresholdStep({ th, groups, symptom }: { th: Threshold; groups: 
         <circle className="th-dot" cx={xs} cy={Y(th.above)} r={4} />
       </svg>
       <div className="th-labels" aria-hidden="true">
-        <span><b>{pct(th.below)}</b> up to {upTo}</span>
-        <span className="hi"><b>{pct(th.above)}</b> from {from}</span>
+        <span><b>{pct(th.below)}</b> {words.below}</span>
+        <span className="hi"><b>{pct(th.above)}</b> {words.above}</span>
       </div>
       <div className="muted small">How often {symptom} followed a meal, by how much of it was in the meal. The shaded part is where the switch most likely is.</div>
     </div>

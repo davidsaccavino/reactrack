@@ -17,6 +17,18 @@ import type { WeightEntry } from './energy';
 import { localDay } from './vizData';
 
 export const HEALTH_CONNECT_KEY = 'healthConnect';
+
+/**
+ * Whether this build includes Health Connect. A build made with
+ * VITE_HEALTH_CONNECT=off leaves it out: the card and the sync are hidden here,
+ * and android/app/build.gradle removes the READ_WEIGHT permission, so Play asks
+ * for no Health Connect declaration. Used for the first closed test, until
+ * Google approves the declaration. Any other build includes it.
+ */
+export const HEALTH_CONNECT_BUILT = healthConnectBuilt(import.meta.env?.VITE_HEALTH_CONNECT);
+export function healthConnectBuilt(flag: string | undefined): boolean {
+  return flag?.trim().toLowerCase() !== 'off';
+}
 /** Health Connect lets apps read about the last 30 days without the extra history permission. */
 export const READ_DAYS = 30;
 /** Deleted imported days are remembered this long; older days are never read again anyway. */

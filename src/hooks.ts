@@ -68,11 +68,11 @@ export async function deleteWeighIn(w: WeightEntry) {
   });
 }
 
-/** Take the body profile out of the nutrition settings (for "Delete all data"). */
+/** Take the body profile, and the age and sex for reference intakes, out of the nutrition settings (for "Delete all data"). */
 export async function forgetBody() {
   const raw = (await db.meta.get(NUTRITION_KEY))?.value;
-  if (typeof raw !== 'object' || raw === null || !('body' in raw)) return;
-  const { body: _body, ...rest } = raw as Record<string, unknown>;
+  if (typeof raw !== 'object' || raw === null || !('body' in raw || 'dri' in raw)) return;
+  const { body: _body, dri: _dri, ...rest } = raw as Record<string, unknown>;
   await db.meta.put({ key: NUTRITION_KEY, value: rest });
 }
 
@@ -193,6 +193,12 @@ export { fmtGrams } from './lib/format';
 
 /** The second line under a meal in lists: its amount, or how it was logged. */
 export function eatDetail(e: EatEvent): string {
+  const days = e.cookedAt != null ? Math.round((e.timestamp - e.cookedAt) / 86_400_000) : 0;
+  const left = days >= 1 ? ` · leftovers, ${days === 1 ? '1 day' : `${days} days`} old` : '';
+  return eatDetailCore(e) + left;
+}
+
+function eatDetailCore(e: EatEvent): string {
   if (e.food) return foodAmountText(e);
   if (e.quick) {
     const names = Object.keys(e.exposures).map(g => groupName(g).toLowerCase());

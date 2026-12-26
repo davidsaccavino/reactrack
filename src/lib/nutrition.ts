@@ -4,7 +4,7 @@
 
 import type { EatEvent, MealNutrients, Nutriments, Product } from '../types';
 import { localDay } from './vizData';
-import { isBodyProfile, type BodyProfile } from './energy';
+import { isBodyProfile, type BodyProfile, type Sex } from './energy';
 import { isGoal, type Goal } from './target';
 
 export const NUTRITION_KEY = 'nutrition';
@@ -20,6 +20,17 @@ export interface NutritionSettings {
   goal?: Goal;                 // adaptive target: goal rate and macro split (replaces calorieGoal while set)
   hideCalories?: boolean;      // show foods and macros, not calories
   hideWeight?: boolean;        // no weight section, weigh-ins or adaptive target
+  dri?: DriSettings;           // age and sex for vitamin and mineral reference intakes, when there's no body profile
+}
+
+/** Sex and birth year for reference intakes, set on their own (the body profile also asks height and activity). */
+export interface DriSettings { sex?: Sex; birthYear?: number }
+
+export function isDriSettings(x: unknown): x is DriSettings {
+  if (typeof x !== 'object' || x === null) return false;
+  const o = x as Record<string, unknown>;
+  return (o.sex === undefined || o.sex === 'female' || o.sex === 'male')
+    && (o.birthYear === undefined || (finite(o.birthYear) && o.birthYear >= 1900 && o.birthYear <= 2100));
 }
 
 // Countries whose scales and labels use pounds.
@@ -50,6 +61,7 @@ export function parseNutritionSettings(raw: unknown, locale?: string): Nutrition
     ...(isGoal(o.goal) ? { goal: o.goal } : {}),
     ...(o.hideCalories === true ? { hideCalories: true } : {}),
     ...(o.hideWeight === true ? { hideWeight: true } : {}),
+    ...(isDriSettings(o.dri) && (o.dri.sex || o.dri.birthYear) ? { dri: { ...(o.dri.sex ? { sex: o.dri.sex } : {}), ...(o.dri.birthYear ? { birthYear: Math.round(o.dri.birthYear) } : {}) } } : {}),
   };
 }
 

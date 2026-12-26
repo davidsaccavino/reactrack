@@ -57,10 +57,11 @@ import { GROUP_LABEL } from './triggers';
 import { exposuresForPortion } from './off';
 import { ADDITIVE_GROUPS, roughOf, upgradeFoodMeal } from './foods';
 import { fmtGrams } from './format';
-import { rateDifference, rateRatio, trendZ } from './stats';
-import { fitBayes } from './bayes';
+import { doseShape, rateDifference, rateRatio } from './stats';
+import { fitBayes, BAYES } from './bayes';
 import { mealFeatures, riskSamples, chanceAfter, spread } from './predict';
 import { findThreshold } from './threshold';
+import { IMPLAUSIBLE_PRIOR, plausible } from './mechanisms';
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -99,14 +100,75 @@ export const ENGINE = {
   testMinTogether: 3,     // sittings with both
   testTogetherFrac: 0.6,  // ...out of all the times the food was eaten
   testMaxApart: 4,        // fewer times than this without the suspect, or the logs can already tell
+  // Links with no known mechanism (lib/mechanisms.ts) are tested too, but
+  // their score is lowered by this much (in z units) in the chance check, in
+  // the real logs and every day shift alike, so the check stays fair.
+  offMapPenalty: 0.5,
+  shadowFrac: 0.5,        // a winner whose meals mostly hold a better-scoring off-map food isn't named
 };
 
 /** Totals across meals (see loadTotals). */
 export const LOAD = {
   hours: 12,
   histamine: 'histamine',
-  fodmap: ['fructose', 'polyols', 'fructans', 'gos_legumes', 'garlic', 'onion'],
+  // every group that counts toward the FODMAP total
+  fodmap: ['lactose', 'fructose', 'polyols', 'sorbitol', 'mannitol', 'fructans', 'gos_legumes', 'garlic', 'onion'],
 };
+/**
+ * The FODMAP subgroups the total adds, each in the person's own servings.
+ * Nested groups count once: sorbitol and mannitol foods are polyols, and
+ * garlic and onion are fructans. A part is its main group's grams, or its
+ * subgroups' together where that's more (meals mapped before version 6 list
+ * garlic and onion without fructans).
+ */
+export const FODMAP_PARTS: Record<string, string[]> = {
+  lactose: ['lactose'], fructose: ['fructose'], polyols: ['polyols', 'sorbitol', 'mannitol'],
+  fructans: ['fructans', 'garlic', 'onion'], gos_legumes: ['gos_legumes'],
+};
+/** Grams of one FODMAP part in a meal (or product portion); `skip` leaves out groups whose amount is only a guess. */
+export function fodmapPart(exposures: Record<string, number>, part: string, skip?: string[]): number {
+  const [main, ...subs] = FODMAP_PARTS[part];
+  const v = (g: string) => (skip?.includes(g) ? 0 : exposures[g] ?? 0);
+  return Math.max(v(main), subs.reduce((a, g) => a + v(g), 0));
+}
+
+/**
+ * Leftovers: a meal cooked well before it was eaten. Histamine forms in
+ * cooked food kept in the fridge, mostly in fish and meat, and low-histamine
+ * advice is to eat food freshly cooked or frozen (Maintz & Novak 2007; storage
+ * studies vary by food, Sánchez-Pérez et al. 2018). How fast is not known
+ * well enough to put numbers on, so a leftover counts two ways the engine can
+ * test: as its own group from minHours after cooking, and as histamine-rich
+ * food from histamineDays on, so it adds to the histamine total.
+ */
+export const LEFTOVER = { key: 'leftover', minHours: 12, histamineDays: 2 };
+
+/** Whole days between cooking and eating (0 when fresh or not marked). */
+export function leftoverDays(e: Pick<EatEvent, 'timestamp' | 'cookedAt'>): number {
+  if (e.cookedAt == null || !Number.isFinite(e.cookedAt)) return 0;
+  const h = (e.timestamp - e.cookedAt) / HOUR;
+  return h >= LEFTOVER.minHours ? Math.max(1, Math.round(h / 24)) : 0;
+}
+
+/** A meal with its leftover groups added, by the grams eaten (nominal 1 g for a quick log). */
+export function withLeftover(e: EatEvent): EatEvent {
+  const days = leftoverDays(e);
+  if (!days || e.unscanned) return e;
+  const grams = e.quick || !(e.portionGrams > 0) ? 1 : e.portionGrams;
+  const exposures = { ...e.exposures, [LEFTOVER.key]: grams };
+  if (days >= LEFTOVER.histamineDays) exposures.histamine = Math.max(exposures.histamine ?? 0, grams);
+  const absent = e.absent?.filter(g => !(g in exposures));
+  // an old leftover is histamine-rich as a whole, so that amount is known even where the recipe's was a guess
+  const rough = e.rough?.filter(g => !(g === 'histamine' && days >= LEFTOVER.histamineDays));
+  return { ...e, exposures, ...(e.absent ? { absent } : {}), ...(e.rough ? { rough } : {}) };
+}
+
+/**
+ * Groups added (lactose, sorbitol, mannitol) or widened (fructans, excess
+ * fructose, sugar alcohols, histamine) in mapping version 6. A food-list
+ * meal mapped before then doesn't list them, but may hold them.
+ */
+export const NEW_IN_V6 = ['lactose', 'sorbitol', 'mannitol', 'fructans', 'fructose', 'polyols', 'histamine'];
 export const LOAD_KEYS = { histamine: 'load:histamine', fodmap: 'load:fodmap' } as const;
 export const LOAD_LABEL: Record<string, string> = {
   [LOAD_KEYS.histamine]: 'Histamine, total over the day',
@@ -314,9 +376,11 @@ function trainCore(
     // a meal's calories and macros (scanned labels, the food list), for meal patterns
     const nutAmts = e.nutrition && !e.unscanned && !e.quick ? mealPatternAmounts(e.nutrition) : {};
     const nut = Object.keys(nutAmts).length ? { nut: nutAmts } : {};
-    if (!e.food) return { ...e, ...nut };
+    if (!e.food) return withLeftover({ ...e, ...nut });
     const rough = roughOf(e);
-    return { ...e, ...nut, openAdditives: true, ...(rough.length ? { rough } : {}) };
+    // mapped before the FODMAP subgroups: they may be in it, unlisted
+    const open = (e.food.mv ?? 0) < 6 ? NEW_IN_V6.filter(g => !(e.exposures[g] > 0)) : [];
+    return withLeftover({ ...e, ...nut, openAdditives: true, ...(rough.length ? { rough } : {}), ...(open.length ? { openGroups: open } : {}) });
   });
   // The unit of analysis is the sitting, not the single food: foods eaten
   // together share one outcome, and counting them one by one would spread
@@ -430,6 +494,8 @@ function trainCore(
     if (partial[i]) return false;
     // a food from the food list: its additives aren't known
     if (eats[i].openAdditives && ADDITIVE_GROUPS.has(g)) return false;
+    // ...nor, if mapped before them, the newer FODMAP and histamine groups
+    if (eats[i].openGroups?.includes(g)) return false;
     // a rough guess: what it holds is known, only not how much of its rough groups
     return !(features[f].minGrams > 0 && !!eats[i].rough?.includes(g));
   };
@@ -621,6 +687,9 @@ function trainCore(
     return m;
   };
 
+  // pairs with no known mechanism (lib/mechanisms.ts) score a little lower
+  const plausibleF = SYMPTOM_CLASSES.map(cls => features.map(f => plausible(f.group, cls)));
+  const score = (c: number, g: number, z: number) => (plausibleF[c][g] ? z : z - ENGINE.offMapPenalty);
   const buildFamily = (c: number): ClassFamily | null => {
     if (classReactions[c] < ENGINE.minReactions) return null;
     const members = fullMembers(c);
@@ -645,20 +714,43 @@ function trainCore(
     const fams = SYMPTOM_CLASSES.map((_, c) => buildFamily(c)).filter((f): f is ClassFamily => !!f);
     if (!fams.length) break;
 
-    let best: { fam: ClassFamily; g: number; z: number } | null = null;
-    for (const fam of fams) for (const [g, z] of zScores(fam, obs[fam.c], known)) {
-      if (!best || z > best.z) best = { fam, g, z };
+    let best: { fam: ClassFamily; g: number; z: number; s: number } | null = null;
+    const zObs = new Map<number, Map<number, number>>();
+    for (const fam of fams) {
+      const zs = zScores(fam, obs[fam.c], known);
+      zObs.set(fam.c, zs);
+      for (const [g, z] of zs) {
+        const sc = score(fam.c, g, z);
+        if (!best || sc > best.s) best = { fam, g, z, s: sc };
+      }
     }
-    if (!best || !(best.z > 0)) break;
+    if (!best || !(best.s > 0)) break;
 
     let atLeast = 0;
     for (const nc of nullCredits) {
       let mx = -Infinity;
-      for (const fam of fams) for (const z of zScores(fam, nc[fam.c], known).values()) if (z > mx) mx = z;
-      if (mx >= best.z) atLeast++;
+      for (const fam of fams) for (const [g, z] of zScores(fam, nc[fam.c], known)) { const sc = score(fam.c, g, z); if (sc > mx) mx = sc; }
+      if (mx >= best.s) atLeast++;
     }
     const p = (1 + atLeast) / (1 + nShifts);
     if (p > ENGINE.alpha) break;
+
+    // A plausible winner standing in for an off-map food it's mostly eaten
+    // with (granola with sorbitol, followed by hives): the off-map one fits
+    // the same symptoms better before its penalty, so the logs point at it.
+    // Set the winner aside; the off-map food is judged on its own score next.
+    {
+      const { fam: f0, g: g0 } = best;
+      const win = f0.exposedLists.get(g0) ?? [];
+      const inWin = new Set(win);
+      let shadowed = false;
+      for (const [h, z] of zObs.get(f0.c) ?? []) {
+        if (plausibleF[f0.c][h] || z <= best.z) continue;
+        const both = (f0.exposedLists.get(h) ?? []).filter(i => inWin.has(i)).length;
+        if (both >= ENGINE.shadowFrac * win.length) { shadowed = true; break; }
+      }
+      if (shadowed) { rejected[f0.c].add(g0); round--; continue; }
+    }
 
     // Enough meals behind it? Counted as the result card shows them.
     {
@@ -816,9 +908,11 @@ function trainCore(
     });
     const steps = byAmount ?? bySize;
     if (steps) {
+      // "more of it, more often" only when each bar is at least the one before
+      const shape = doseShape(steps, ENGINE.doseTrendZ);
       sus.dose = {
         steps, basis: byAmount ? 'amount' : 'size', ...(byAmount ? { cuts } : {}),
-        rising: trendZ(steps) >= ENGINE.doseTrendZ && steps[2].followed / steps[2].meals > steps[0].followed / steps[0].meals,
+        rising: shape === 'rising', ...(shape === 'top' ? { topOnly: true } : {}),
       };
     }
     const th = findThreshold(scannedMeals.map(i => ({ amount: amount(i), followed: !!fl[i] })), sus.rateOther);
@@ -872,8 +966,15 @@ function trainCore(
       }
       if (!cands.length) return;
       const nCov = NT + causeIdx.length;
-      const fit = fitBayes({ y, feats, covs, nFeat: cols.length, nCov,
-        priorInclusion: Math.min(0.5, BAYES_PRIOR_FOODS / foodNames.length), groupOf, cands }, 1 + c);
+      const input = { y, feats, covs, nFeat: cols.length, nCov,
+        // a food with no known route to this kind of symptom starts with a smaller chance
+        priorInclusion: foodNames.map(g => Math.min(0.5, BAYES_PRIOR_FOODS / foodNames.length) * (plausible(g, cls) ? 1 : IMPLAUSIBLE_PRIOR)),
+        groupOf, cands };
+      // which foods are involved comes from the first fit; how much they
+      // raise the chance (scan chances, guided tests) from the second, which
+      // holds effects back less (see BAYES.predictSlabSd)
+      const fit = fitBayes(input, 1 + c);
+      const sizeFit = fitBayes(input, 1 + c, BAYES.predictSlabSd);
       const q = 1 + nCov; // intercept + covariates
       // Chance a set of groups is involved: in the model, with its features
       // together raising the odds of symptoms after its meals on average (a
@@ -885,28 +986,32 @@ function trainCore(
         const mine = new Set(cols.map((f, j) => (names.includes(features[f].group) ? j : -1)).filter(j => j >= 0));
         const its: { r: number; fs: number[] }[] = [];
         feats.forEach((fs, r) => { const m = fs.filter(j => mine.has(j)); if (m.length) its.push({ r, fs: m }); });
-        let hit = 0, s0 = 0, s1 = 0, n1 = 0;
-        fit.samples.forEach((smp, k) => {
-          // chance of a symptom after one of its meals with the food left out
-          let base0 = 0;
-          for (const { r } of its) base0 += sig(smp[0] + timeEff(smp, r));
-          base0 /= Math.max(1, its.length);
-          s0 += base0;
-          let anyIn = false;
-          for (const j of mine) if (fit.inSample[k][j]) { anyIn = true; break; }
-          if (!anyIn) return;
-          let sum = 0, withIt = 0;
-          for (const { r, fs } of its) {
-            let e = 0; for (const j of fs) e += smp[q + j];
-            sum += e; withIt += sig(smp[0] + timeEff(smp, r) + e);
-          }
-          if (sum > 0) { hit++; s1 += withIt / Math.max(1, its.length); n1++; }
-        });
-        const S = fit.samples.length;
+        const read = (f: typeof fit) => {
+          let hit = 0, s0 = 0, s1 = 0, n1 = 0;
+          f.samples.forEach((smp, k) => {
+            // chance of a symptom after one of its meals with the food left out
+            let base0 = 0;
+            for (const { r } of its) base0 += sig(smp[0] + timeEff(smp, r));
+            base0 /= Math.max(1, its.length);
+            s0 += base0;
+            let anyIn = false;
+            for (const j of mine) if (f.inSample[k][j]) { anyIn = true; break; }
+            if (!anyIn) return;
+            let sum = 0, withIt = 0;
+            for (const { r, fs } of its) {
+              let e = 0; for (const j of fs) e += smp[q + j];
+              sum += e; withIt += sig(smp[0] + timeEff(smp, r) + e);
+            }
+            if (sum > 0) { hit++; s1 += withIt / Math.max(1, its.length); n1++; }
+          });
+          const S = f.samples.length;
+          return { p: hit / S, riskWithout: s0 / S, riskWith: n1 ? s1 / n1 : s0 / S };
+        };
+        const size = read(sizeFit);
         return {
-          p: hit / S,
+          p: read(fit).p,
           // the chance of a symptom of this kind after one of its meals, without it and (if it's involved) with it
-          riskWithout: s0 / S, riskWith: n1 ? s1 / n1 : s0 / S,
+          riskWithout: size.riskWithout, riskWith: size.riskWith,
           mealsPerDay: its.length / Math.max(1, nDays),
         };
       };
@@ -915,8 +1020,8 @@ function trainCore(
       // A compact copy of the model for predictions (scan risk, guided tests):
       // the features that were ever in, the time-of-day effect averaged into
       // the base, one row of coefficients per kept sample.
-      const keepCols = cols.map((_, j) => j).filter(j => fit.pip[j] >= 0.02);
-      const samples = fit.samples.map(smp => {
+      const keepCols = cols.map((_, j) => j).filter(j => Math.max(fit.pip[j], sizeFit.pip[j]) >= 0.02);
+      const samples = sizeFit.samples.map(smp => {
         let t = 0; for (let r = 0; r < rows.length; r++) t += timeEff(smp, r);
         return [smp[0] + t / Math.max(1, rows.length), ...keepCols.map(j => smp[q + j])].map(v => Math.round(v * 1000) / 1000);
       });
@@ -1053,16 +1158,16 @@ interface Adjustment { c: number; groups: string[]; level: Uint8Array }
  */
 export function loadTotals(eats: EatEvent[], isQuick: Uint8Array): { values: Record<string, Float64Array>; scale: Record<string, number> } {
   const scale: Record<string, number> = {};
-  for (const g of [...LOAD.fodmap, LOAD.histamine]) {
-    const d = eats.filter((e, i) => !isQuick[i] && !e.unscanned && !e.rough?.includes(g) && (e.exposures[g] ?? 0) > 0)
-      .map(e => e.exposures[g]).sort((a, b) => a - b);
-    if (d.length) scale[g] = d[Math.floor(d.length / 2)];
-  }
   // a group whose amount is only a rough guess adds nothing
   const gr = (e: EatEvent, g: string) => (e.rough?.includes(g) ? 0 : (e.exposures[g] ?? 0));
+  const part = (e: EatEvent, p: string) => (p === LOAD.histamine ? gr(e, p) : fodmapPart(e.exposures, p, e.rough));
+  for (const p of [...Object.keys(FODMAP_PARTS), LOAD.histamine]) {
+    const d = eats.filter((e, i) => !isQuick[i] && !e.unscanned).map(e => part(e, p)).filter(v => v > 0).sort((a, b) => a - b);
+    if (d.length) scale[p] = d[Math.floor(d.length / 2)];
+  }
   const own = (e: EatEvent, key: string) => key === LOAD_KEYS.histamine
     ? gr(e, LOAD.histamine)
-    : LOAD.fodmap.reduce((a, g) => a + (scale[g] ? gr(e, g) / scale[g] : 0), 0);
+    : Object.keys(FODMAP_PARTS).reduce((a, p) => a + (scale[p] ? part(e, p) / scale[p] : 0), 0);
   const values: Record<string, Float64Array> = {};
   const win = LOAD.hours * HOUR;
   for (const key of Object.values(LOAD_KEYS)) {
@@ -1171,9 +1276,9 @@ function scoreProductCore(model: ModelState, product: Product, portionGrams: num
   const matches: Match[] = [];
   for (const s of model.suspects) for (const g of s.groups) {
     // a total across meals: this product adds to it if it has any of its groups
-    const parts = g === LOAD_KEYS.histamine ? [LOAD.histamine] : g === LOAD_KEYS.fodmap ? LOAD.fodmap : null;
+    const parts = g === LOAD_KEYS.histamine ? [LOAD.histamine] : g === LOAD_KEYS.fodmap ? Object.keys(FODMAP_PARTS) : null;
     if (parts) {
-      const grams = parts.reduce((a, x) => a + (exposures[x] ?? 0), 0);
+      const grams = g === LOAD_KEYS.histamine ? exposures[LOAD.histamine] ?? 0 : parts.reduce((a, x) => a + fodmapPart(exposures, x), 0);
       if (grams > 0) matches.push({ group: g, label: groupLabel(g), grams, suspect: s, partOfTotal: true });
       continue;
     }

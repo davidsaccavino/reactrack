@@ -41,6 +41,27 @@ function WhenPicker({ value, onChange, label }: { value: When; onChange: (w: Whe
   </>;
 }
 
+/** Leftovers: how many days before eating it was cooked (0 = fresh). */
+function CookedPicker({ value, onChange }: { value: number; onChange: (d: number) => void }) {
+  const options: [string, number][] = [['Freshly made', 0], ['Yesterday', 1], ['2 days ago', 2], ['3+ days ago', 3]];
+  return <>
+    <div className="field-label">When was it cooked?</div>
+    <div className="when-chips">
+      {options.map(([text, d]) => (
+        <button key={text} className={`chip${value === d ? ' sel' : ''}`} onClick={() => { haptic(); onChange(d); }}>{text}</button>
+      ))}
+    </div>
+    {value > 0 && (
+      <div className="muted small" style={{ marginTop: -6, marginBottom: 14 }}>
+        Counted as leftovers{value >= 2 ? ', and as histamine-rich food, since histamine can build up in cooked food kept for days' : ''}.
+      </div>
+    )}
+  </>;
+}
+
+/** When food eaten at t was cooked, for leftovers `days` old (undefined when fresh). */
+const cookedFor = (t: number, days: number) => (days > 0 ? t - days * 24 * 60 * MIN : undefined);
+
 const whenToTime = (w: When): number =>
   'at' in w ? clampNow(fromLocalInput(w.at)) : Date.now() - w.ago * MIN;
 
@@ -202,6 +223,7 @@ export function MealSheet({ onDone, onScan, nutrition }: { onDone: () => void; o
   const [listedAll, setListedAll] = useState(false); // "none of the other foods were in it"
   const [size, setSize] = useState<PortionSize>('normal');
   const [moreChips, setMoreChips] = useState(false);
+  const [cookedDays, setCookedDays] = useState(0);
   const btn = useRef<HTMLButtonElement>(null);
   // the person's own allergies and sensitivities first, then the common ones
   const firstChips = [...new Set([
@@ -222,6 +244,7 @@ export function MealSheet({ onDone, onScan, nutrition }: { onDone: () => void; o
       portionGrams: e.portionGrams, unscanned: e.unscanned || undefined,
       quick: e.quick || undefined, absent: e.absent, nutrition: e.nutrition, size: e.size, food: e.food,
       exposures: product && !e.unscanned && !e.quick ? exposuresForPortion(product, e.portionGrams) : e.exposures,
+      cookedAt: cookedFor(t, cookedDays),
     });
     await noteUserWrite();
     setLogged(s => new Set(s).add(eatId));
@@ -245,7 +268,7 @@ export function MealSheet({ onDone, onScan, nutrition }: { onDone: () => void; o
         barcode: 'quick', productName: name, timestamp: t, portionGrams: 0,
         exposures: Object.fromEntries(picked.map(g => [g, 1])), quick: true,
         absent: listedAll ? chipGroups.filter(g => !picked.includes(g)) : undefined,
-        size,
+        size, cookedAt: cookedFor(t, cookedDays),
       });
     } else {
       id = await db.eats.add({
@@ -255,7 +278,7 @@ export function MealSheet({ onDone, onScan, nutrition }: { onDone: () => void; o
     }
     await noteUserWrite();
     celebrate(btn.current, `Logged ${name} at ${fmtTime(t)}`, undoAdd('eats', id));
-    setMealNote(''); setPicked([]); setListedAll(false); setSize('normal');
+    setMealNote(''); setPicked([]); setListedAll(false); setSize('normal'); setCookedDays(0);
     setTimeout(onDone, 750);
   };
   const toggle = (g: string) => { haptic(); setPicked(x => x.includes(g) ? x.filter(y => y !== g) : [...x, g]); };
@@ -273,6 +296,7 @@ export function MealSheet({ onDone, onScan, nutrition }: { onDone: () => void; o
   return (
     <div>
       <WhenPicker label="When did you eat?" value={when} onChange={setWhen} />
+      <CookedPicker value={cookedDays} onChange={setCookedDays} />
 
       {recent.length > 0 && <>
         <div className="field-label">Had one of these again? Tap to log it</div>
@@ -293,7 +317,7 @@ export function MealSheet({ onDone, onScan, nutrition }: { onDone: () => void; o
       </>}
 
       {nutrition && (
-        <FoodSearch time={() => whenToTime(when)} weightUnit={nutritionSettings?.weightUnit ?? 'kg'}
+        <FoodSearch time={() => whenToTime(when)} cooked={t => cookedFor(t, cookedDays)} weightUnit={nutritionSettings?.weightUnit ?? 'kg'}
           eats={eats ?? []} onDone={onDone} />
       )}
 

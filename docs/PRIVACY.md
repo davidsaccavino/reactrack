@@ -77,8 +77,9 @@ anything from anyone.
 
 ## Medical note
 
-ReacTrack shows patterns in your own logs. It does not diagnose anything and is
-not a substitute for a doctor.
+ReacTrack shows patterns in your own logs. It is not a medical device and does
+not diagnose, treat, cure or prevent any disease or condition. It is not a
+substitute for a doctor.
 
 ## Changes and contact
 
