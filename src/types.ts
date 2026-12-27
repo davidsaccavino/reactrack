@@ -202,19 +202,50 @@ export type SymptomKey =
   | 'hives' | 'rash' | 'itching' | 'swelling'
   | 'headache' | 'fatigue' | 'other';
 
+/** A symptom the person added themselves: "custom:" and a short slug. */
+export type CustomSymptomKey = `custom:${string}`;
+/** Any symptom a log can hold: one of the built-in ones, or one the person added. */
+export type SymptomId = SymptomKey | CustomSymptomKey;
+
 export interface ReactionEvent {
   id?: number;
   timestamp: number;   // symptom onset (ms epoch)
-  symptom: SymptomKey;
+  symptom: SymptomId;
   severity: 1 | 2 | 3; // mild / moderate / severe
   notes?: string;
+  // The person woke up with it: it may have started any time overnight, so
+  // the engine looks back over the night as well as its usual window.
+  overnight?: boolean;
 }
 
 export interface SymptomDef {
-  key: SymptomKey;
+  key: SymptomId;
   label: string;
   // plausible time from ingestion to onset, hours [min, max]
   windowHours: [number, number];
+}
+
+/**
+ * How soon after eating a symptom the person added tends to start. They pick
+ * one of these in plain words; each is an onset window like the built-in ones.
+ */
+export type OnsetPreset = 'fast' | 'hours' | 'day' | 'later';
+export const ONSET_PRESETS: Record<OnsetPreset, { label: string; windowHours: [number, number] }> = {
+  fast:  { label: 'Within minutes to 3 hours', windowHours: [0.15, 3] },
+  hours: { label: 'Within a few hours',        windowHours: [0.25, 8] },
+  day:   { label: 'Later the same day',        windowHours: [1, 24] },
+  later: { label: 'A day or two later',        windowHours: [8, 48] },
+};
+export const ONSET_ORDER: OnsetPreset[] = ['fast', 'hours', 'day', 'later'];
+
+/** A symptom the person added (kept in the meta table under CUSTOM_SYMPTOMS_KEY). */
+export interface CustomSymptom {
+  key: CustomSymptomKey;
+  label: string;
+  kind: SymptomClass;        // compared with the other symptoms of this kind
+  onset: OnsetPreset;
+  hidden?: boolean;          // taken off the picker; old logs keep its name
+  createdAt: number;
 }
 
 // Onset windows are the attribution lookback: a reaction at time T is
@@ -236,8 +267,24 @@ export const SYMPTOMS: SymptomDef[] = [
   { key: 'other',        label: 'Other',          windowHours: [0.25, 24] },
 ];
 
-export const symptomDef = (k: SymptomKey): SymptomDef =>
-  SYMPTOMS.find(s => s.key === k) ?? SYMPTOMS[SYMPTOMS.length - 1];
+// The person's own symptoms, set by the app (and in the model's worker)
+// before anything reads a log. Kept here so every lookup goes through one place.
+let customSymptoms: CustomSymptom[] = [];
+export function setCustomSymptoms(list: CustomSymptom[] | undefined) { customSymptoms = list ?? []; }
+export function getCustomSymptoms(): CustomSymptom[] { return customSymptoms; }
+export const isCustomKey = (k: string): k is CustomSymptomKey => k.startsWith('custom:');
+
+const customDef = (c: CustomSymptom): SymptomDef => ({ key: c.key, label: c.label, windowHours: ONSET_PRESETS[c.onset].windowHours });
+
+export const symptomDef = (k: SymptomId): SymptomDef => {
+  if (isCustomKey(k)) {
+    const c = customSymptoms.find(x => x.key === k);
+    // a symptom whose entry is gone (an old backup): its name from the key, the general window
+    if (!c) return { key: k, label: k.slice('custom:'.length).replace(/-/g, ' '), windowHours: SYMPTOMS[SYMPTOMS.length - 1].windowHours };
+    return customDef(c);
+  }
+  return SYMPTOMS.find(s => s.key === k) ?? SYMPTOMS[SYMPTOMS.length - 1];
+};
 
 // Symptom classes. Each class gets its own analysis: a food that causes
 // bloating shouldn't get credit for headaches, and vice versa.
@@ -250,6 +297,11 @@ export const CLASS_OF: Record<SymptomKey, SymptomClass> = {
   headache: 'neuro', fatigue: 'neuro',
   other: 'other',
 };
+/** The kind a symptom is analysed with: its built-in kind, or the one the person picked. */
+export function classOf(k: SymptomId): SymptomClass {
+  if (isCustomKey(k)) return customSymptoms.find(x => x.key === k)?.kind ?? 'other';
+  return CLASS_OF[k] ?? 'other';
+}
 export const CLASS_LABEL: Record<SymptomClass, string> = {
   gi: 'gut symptoms', skin: 'skin symptoms', neuro: 'headache or fatigue', other: 'other symptoms',
 };
@@ -307,7 +359,32 @@ export interface ModelState {
   tests: TestSuggestion[];   // ways to separate a suspect from what it's usually eaten with
   timing?: Timing[];         // onset times learned from this person's own logs (used in place of the general ones)
   likelihoods?: ClassLikelihoods[]; // per kind of symptom: each food's chance of being involved, all foods at once
+  // Other things the person marked on the check-in (poor sleep, stress...)
+  // that the all-foods model links to a kind of symptom in their own logs.
+  causes?: CauseLink[];
 }
+
+/**
+ * Days with something the person marked on the check-in, linked to a kind of
+ * symptom by the all-foods model (which judges them beside every food, with
+ * the same small starting chance). A pattern in the person's logs, not a cause
+ * proven: it can also run the other way (a bad night after symptoms).
+ */
+export interface CauseLink {
+  cause: OtherCause;
+  symptomClass: SymptomClass;
+  probability: number;        // chance it plays a part (0-1)
+  riskWithout: number;        // chance of a symptom of this kind after a meal on a day without it
+  riskWith: number;           // ...and on a day with it, if it plays a part
+  nDays: number;              // days marked with it
+  nMeals: number;             // analysed meals on those days
+  nMealsFollowed: number;     // ...followed by a symptom of this kind
+  nOther: number;             // analysed meals on other days
+  nOtherFollowed: number;
+}
+
+/** The person's usual sleep times, minutes after midnight (local time). */
+export interface SleepTimes { bed: number; wake: number }
 
 /** One food's chance of being involved in one kind of symptom, from the all-foods model. */
 export interface FoodChance {
@@ -338,7 +415,7 @@ export interface ClassLikelihoods {
  * from the meals of a food found for that kind. Hours. */
 export interface Timing {
   symptomClass: SymptomClass;
-  symptoms: SymptomKey[];    // the symptoms it applies to
+  symptoms: SymptomId[];     // the symptoms it applies to
   lo: number; hi: number;    // the window used in place of the general one
   median: number;            // typical onset
   basis: number;             // about how many symptoms it was learned from

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, exportAll, importAll, markExported, parseBundle, setMeta } from '../db';
+import { db, exportAll, importAll, markExported, parseBundle, saveSleepTimes, setMeta } from '../db';
 import { persistState, requestPersistence, type PersistState } from '../lib/storage';
-import { fmtTime, forgetBody } from '../hooks';
+import { fmtTime, forgetBody, useSleepTimes } from '../hooks';
+import { hhmmToMinutes, minutesToHHMM } from '../lib/customSymptoms';
 import { isNative, platform } from '../lib/platform';
 import { DEFAULT_REMINDER, parseReminder, type ReminderSettings } from '../lib/reminderSchedule';
 import { GLASS_KEY, parseGlassMode, type GlassMode } from '../lib/glass';
@@ -285,6 +286,51 @@ export function HealthConnectCard() {
           : <button className="secondary" disabled={busy} onClick={() => run(m => m.openHealthConnectSettings())}>Health Connect settings</button>}
       </div>
       <button className="text-btn" disabled={busy} onClick={removeImported}>Remove weigh-ins from Health Connect</button>
+    </div>
+  );
+}
+
+/**
+ * The person's usual bedtime and waking time. Off until set: with them,
+ * meals eaten within 3 hours of bed are checked as a pattern of their own,
+ * and a symptom marked "I woke up with it" looks back over the whole night.
+ */
+export function SleepCard() {
+  const sleep = useSleepTimes();
+  const [bed, setBed] = useState('23:00');
+  const [wake, setWake] = useState('07:00');
+  if (sleep === undefined) return null;
+  const set = (b: string, w: string) => {
+    const bm = hhmmToMinutes(b), wm = hhmmToMinutes(w);
+    if (bm !== undefined && wm !== undefined && bm !== wm) void saveSleepTimes({ bed: bm, wake: wm });
+  };
+  return (
+    <div className="card">
+      <p className="muted small">
+        Your usual bedtime lets ReacTrack check whether symptoms such as heartburn follow meals eaten within 3 hours of bed.
+        Symptoms you mark "I woke up with it" are then linked to food from the evening before, across the night.
+      </p>
+      {sleep ? <>
+        <div className="row" style={{ gap: 12, marginBottom: 12 }}>
+          <label className="field" style={{ flex: 1 }}>Usually in bed by
+            <input type="time" value={minutesToHHMM(sleep.bed)} onChange={e => set(e.target.value, minutesToHHMM(sleep.wake))} />
+          </label>
+          <label className="field" style={{ flex: 1 }}>Usually up at
+            <input type="time" value={minutesToHHMM(sleep.wake)} onChange={e => set(minutesToHHMM(sleep.bed), e.target.value)} />
+          </label>
+        </div>
+        <button className="tonal" onClick={() => void saveSleepTimes(undefined)}>Turn off</button>
+      </> : <>
+        <div className="row" style={{ gap: 12, marginBottom: 12 }}>
+          <label className="field" style={{ flex: 1 }}>Usually in bed by
+            <input type="time" value={bed} onChange={e => setBed(e.target.value)} />
+          </label>
+          <label className="field" style={{ flex: 1 }}>Usually up at
+            <input type="time" value={wake} onChange={e => setWake(e.target.value)} />
+          </label>
+        </div>
+        <button className="primary" onClick={() => set(bed, wake)}>Save sleep times</button>
+      </>}
     </div>
   );
 }

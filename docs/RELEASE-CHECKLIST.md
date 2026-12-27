@@ -52,6 +52,15 @@ key.
       it counts as leftovers and histamine-rich food, and it saves.
 - [ ] Search and log onion, garlic, apple or wheat bread, and a milk drink:
       nothing errors, and Results still fills in after a few days of logs.
+- [ ] Symptom sheet: Add your own, name it (for example joint pain), pick a
+      kind and how soon it starts, save; it is picked and the lookback bar
+      matches the onset you chose. Log it, close the sheet, reopen it: the
+      tile is still there. Take it off this list: the tile goes, the logged
+      symptom keeps its name in Everything you've logged.
+- [ ] Symptom sheet: tick I woke up with it; the lookback bar grows by the night
+      and the time label reads When did you notice it?
+- [ ] Your data, Sleep times: save a bedtime and waking time, change one, turn
+      it off; the summary line follows each change.
 - [ ] Check-in reminder: set it two minutes ahead, lock the phone, and log from
       the notification without opening the app fully.
 - [ ] Deny notification permission: the reminder card says why and the rest

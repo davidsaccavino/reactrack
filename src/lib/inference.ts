@@ -46,13 +46,23 @@
 //    unlogged that day (a forgotten scan, a snack) could have been in it or
 //    beside it. "Without it" comparisons then come from fully logged days
 //    (and from days before the first tick, as with check-ins).
+//
+// 7. Beyond food. Other things marked on the check-in (poor sleep, stress,
+//    alcohol...) are judged beside the foods in the all-foods model, each
+//    with its own small starting chance, and shown when it gives one a real
+//    chance (see CAUSE). With the person's usual bedtime set, eating close
+//    to bed is tested as a pattern, against the other evening meals, and a
+//    symptom marked "woke up with it" looks back over the night. Symptoms
+//    the person adds themselves are analysed with the kind and onset window
+//    they picked (types.ts classOf, symptomDef).
 
 import type {
   ClassLikelihoods, FoodChance,
   EatEvent, ReactionEvent, CheckIn, ModelState, Suspect, GroupSummary,
-  RiskAssessment, RiskPrediction, Product, SymptomClass, GroupCheck, ClassCounts, TestSuggestion, SymptomKey, Timing,
+  RiskAssessment, RiskPrediction, Product, SymptomClass, GroupCheck, ClassCounts, TestSuggestion, SymptomId, Timing,
+  CauseLink, OtherCause, SleepTimes,
 } from '../types';
-import { symptomDef, CLASS_OF, SYMPTOM_CLASSES, OTHER_CAUSES } from '../types';
+import { symptomDef, classOf, SYMPTOM_CLASSES, OTHER_CAUSES } from '../types';
 import { GROUP_LABEL } from './triggers';
 import { exposuresForPortion } from './off';
 import { ADDITIVE_GROUPS, roughOf, upgradeFoodMeal } from './foods';
@@ -61,7 +71,7 @@ import { doseShape, rateDifference, rateRatio } from './stats';
 import { fitBayes, BAYES } from './bayes';
 import { mealFeatures, riskSamples, chanceAfter, spread } from './predict';
 import { findThreshold } from './threshold';
-import { IMPLAUSIBLE_PRIOR, plausible } from './mechanisms';
+import { IMPLAUSIBLE_PRIOR, plausible, causePlausible, causeReported } from './mechanisms';
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -164,6 +174,49 @@ export function withLeftover(e: EatEvent): EatEvent {
 }
 
 /**
+ * Sleep. With the person's usual bedtime set, a sitting eaten within
+ * LATE.beforeBedHours before it (or up to LATE.afterBedHours after, a
+ * late-night snack) gets the group LATE.key, tested like a meal pattern:
+ * heartburn after a late dinner is about when, not what. A symptom marked
+ * "woke up with it" can have started any time in the night, so its window
+ * reaches back over the night (bedtime to waking; SLEEP.defaultNightHours
+ * when no times are set).
+ */
+export const LATE = { key: 'late_meal', beforeBedHours: 3, afterBedHours: 2 };
+export const SLEEP = { defaultNightHours: 8, minNightHours: 3, maxNightHours: 14 };
+const isMinute = (x: unknown): x is number => typeof x === 'number' && Number.isInteger(x) && x >= 0 && x < 1440;
+/** The sleep times if both are real times of day, else undefined. */
+export function validSleep(s: SleepTimes | undefined): SleepTimes | undefined {
+  return s && isMinute(s.bed) && isMinute(s.wake) && s.bed !== s.wake ? s : undefined;
+}
+/** Hours from bedtime to waking (the default when no times are set). */
+export function nightHours(s: SleepTimes | undefined): number {
+  if (!s) return SLEEP.defaultNightHours;
+  const h = ((s.wake - s.bed + 1440) % 1440) / 60;
+  return Math.min(SLEEP.maxNightHours, Math.max(SLEEP.minNightHours, h));
+}
+/** Was a meal at time t eaten close to the person's usual bedtime? */
+export function isLateMeal(t: number, s: SleepTimes): boolean {
+  const d = new Date(t);
+  const m = d.getHours() * 60 + d.getMinutes();
+  const before = (s.bed - m + 1440) % 1440;   // minutes until bedtime
+  return before <= LATE.beforeBedHours * 60 || 1440 - before <= LATE.afterBedHours * 60;
+}
+/** An evening meal: from 6 hours before the usual bedtime to the end of the late-meal window after it. */
+export function isEvening(t: number, s: SleepTimes): boolean {
+  const d = new Date(t);
+  const before = (s.bed - (d.getHours() * 60 + d.getMinutes()) + 1440) % 1440;
+  return before <= 6 * 60 || 1440 - before <= LATE.afterBedHours * 60;
+}
+/** Sittings with the late-meal group added (a nominal 1: it is a when, not an amount). */
+export function markLate(eats: EatEvent[], s: SleepTimes | undefined): EatEvent[] {
+  if (!s) return eats;
+  return eats.map(e => (e.unscanned || !isLateMeal(e.timestamp, s) ? e : { ...e, exposures: { ...e.exposures, [LATE.key]: 1 } }));
+}
+/** Groups shown as patterns about the meal as a whole, not as foods. */
+export const isPatternKey = (g: string) => g.startsWith('meal:') || g === LATE.key;
+
+/**
  * Groups added (lactose, sorbitol, mannitol) or widened (fructans, excess
  * fructose, sugar alcohols, histamine) in mapping version 6. A food-list
  * meal mapped before then doesn't list them, but may hold them.
@@ -201,7 +254,8 @@ export function mealPatternAmounts(n: { kcal: number; fat?: number; fiber?: numb
   return out;
 }
 /** Display name for a group key, totals and meal patterns included. */
-export const groupLabel = (g: string) => LOAD_LABEL[g] ?? MEAL_LABEL[g] ?? GROUP_LABEL[g] ?? g;
+export const groupLabel = (g: string) => LOAD_LABEL[g] ?? MEAL_LABEL[g] ?? (g === LATE.key ? LATE_LABEL : undefined) ?? GROUP_LABEL[g] ?? g;
+export const LATE_LABEL = 'Meals within 3 hours of bed';
 
 const SEVERITY_WEIGHT: Record<1 | 2 | 3, number> = { 1: 0.6, 2: 1, 3: 1.4 };
 const CLASS_INDEX: Record<SymptomClass, number> = { gi: 0, skin: 1, neuro: 2, other: 3 };
@@ -232,14 +286,16 @@ function kernel(dtHours: number, lo: number, hi: number): number {
 interface ReactionArrays {
   t: Float64Array; cls: Uint8Array; lo: Float64Array; hi: Float64Array; w: Float64Array;
 }
-function reactionArrays(reactions: ReactionEvent[], windows?: Partial<Record<SymptomKey, [number, number]>>): ReactionArrays {
+function reactionArrays(reactions: ReactionEvent[], windows?: Partial<Record<SymptomId, [number, number]>>, nightH = SLEEP.defaultNightHours): ReactionArrays {
   const n = reactions.length;
   const a: ReactionArrays = {
     t: new Float64Array(n), cls: new Uint8Array(n), lo: new Float64Array(n), hi: new Float64Array(n), w: new Float64Array(n),
   };
   reactions.forEach((r, i) => {
-    const [lo, hi] = windows?.[r.symptom] ?? symptomDef(r.symptom).windowHours;
-    a.t[i] = r.timestamp; a.cls[i] = CLASS_INDEX[CLASS_OF[r.symptom] ?? 'other'];
+    const [lo, hi0] = windows?.[r.symptom] ?? symptomDef(r.symptom).windowHours;
+    // woke up with it: it started some time in the night, so the window reaches back over the night too
+    const hi = r.overnight ? hi0 + nightH : hi0;
+    a.t[i] = r.timestamp; a.cls[i] = CLASS_INDEX[classOf(r.symptom)];
     a.lo[i] = lo; a.hi[i] = hi; a.w[i] = SEVERITY_WEIGHT[r.severity] ?? 1;
   });
   return a;
@@ -296,6 +352,10 @@ interface ClassFamily {
   exposedLists: Map<number, number[]>; // eligible group -> member meals exposing it
   stratum: Uint8Array;                 // per meal: the comparison stratum it falls in
   nStrata: number;
+  // Features compared within other strata: eating close to bed is itself a
+  // time of day, so it is compared with the other evening meals, not within
+  // 3-hour blocks (where a late dinner would only meet other late dinners).
+  alt?: { feats: Set<number>; stratum: Uint8Array; nStrata: number };
 }
 
 function splitMembers(members: number[], partly: Uint8Array) {
@@ -319,13 +379,20 @@ function comparable(fam: ClassFamily, g: number, known: KnownFn): number {
  * day-shift null (which keeps meal times) then needs a very large z to beat.
  */
 function zScores(fam: ClassFamily, y: Float32Array, known: KnownFn): Map<number, number> {
-  const K = fam.nStrata, st = fam.stratum;
-  const n0 = new Float64Array(K), s0 = new Float64Array(K), ss0 = new Float64Array(K);
-  for (const i of fam.plain) { const v = y[i], k = st[i]; n0[k]++; s0[k] += v; ss0[k] += v * v; }
+  const base = (st: Uint8Array, K: number) => {
+    const n0 = new Float64Array(K), s0 = new Float64Array(K), ss0 = new Float64Array(K);
+    for (const i of fam.plain) { const v = y[i], k = st[i]; n0[k]++; s0[k] += v; ss0[k] += v * v; }
+    return { st, K, n0, s0, ss0 };
+  };
+  const main = base(fam.stratum, fam.nStrata);
+  const alt = fam.alt ? base(fam.alt.stratum, fam.alt.nStrata) : null;
+  const Kmax = Math.max(main.K, alt?.K ?? 0);
   const res = new Map<number, number>();
-  const n = new Float64Array(K), S = new Float64Array(K), SS = new Float64Array(K);
-  const nE = new Float64Array(K), sE = new Float64Array(K);
+  const n = new Float64Array(Kmax), S = new Float64Array(Kmax), SS = new Float64Array(Kmax);
+  const nE = new Float64Array(Kmax), sE = new Float64Array(Kmax);
   for (const [g, list] of fam.exposedLists) {
+    const { st, K, n0, s0, ss0 } = alt && fam.alt!.feats.has(g) ? alt : main;
+    n.fill(0); S.fill(0); SS.fill(0);
     n.set(n0); S.set(s0); SS.set(ss0); nE.fill(0); sE.fill(0);
     for (const i of fam.quick) if (known(i, g)) { const v = y[i], k = st[i]; n[k]++; S[k] += v; SS[k] += v * v; }
     for (const i of list) { const k = st[i]; nE[k]++; sE[k] += y[i]; }
@@ -355,14 +422,15 @@ function quantile(sorted: number[], q: number): number {
  */
 export function trainModel(
   eatsIn: EatEvent[], reactionsIn: ReactionEvent[], checkins: CheckIn[] = [],
-  checkGroups: string[] = [], opts: { likelihoods?: boolean } = {},
+  checkGroups: string[] = [], opts: { likelihoods?: boolean; sleep?: SleepTimes } = {},
 ): ModelState {
   const withLikelihoods = opts.likelihoods ?? true;
-  const first = trainCore(eatsIn, reactionsIn, checkins, checkGroups);
+  const sleep = validSleep(opts.sleep);
+  const first = trainCore(eatsIn, reactionsIn, checkins, checkGroups, sleep);
   if (!first.state.ready || !first.state.timing?.length) { if (withLikelihoods) first.addLikelihoods(); return first.state; }
-  const windows: Partial<Record<SymptomKey, [number, number]>> = {};
+  const windows: Partial<Record<SymptomId, [number, number]>> = {};
   for (const t of first.state.timing) for (const k of t.symptoms) windows[k] = [t.lo, t.hi];
-  const second = trainCore(eatsIn, reactionsIn, checkins, checkGroups, windows);
+  const second = trainCore(eatsIn, reactionsIn, checkins, checkGroups, sleep, windows);
   second.state.timing = first.state.timing;
   if (withLikelihoods) second.addLikelihoods();
   return second.state;
@@ -370,7 +438,7 @@ export function trainModel(
 
 function trainCore(
   eatsIn: EatEvent[], reactionsIn: ReactionEvent[], checkins: CheckIn[],
-  checkGroups: string[], windows?: Partial<Record<SymptomKey, [number, number]>>,
+  checkGroups: string[], sleep?: SleepTimes, windows?: Partial<Record<SymptomId, [number, number]>>,
 ): { state: ModelState; addLikelihoods: () => void } {
   const foods = [...eatsIn].sort((a, b) => a.timestamp - b.timestamp).map(upgradeFoodMeal).map(e => {
     // a meal's calories and macros (scanned labels, the food list), for meal patterns
@@ -385,7 +453,7 @@ function trainCore(
   // The unit of analysis is the sitting, not the single food: foods eaten
   // together share one outcome, and counting them one by one would spread
   // each symptom over everything on the plate.
-  const eats = toSittings(foods);
+  const eats = markLate(toSittings(foods), sleep);
   // Days the person marked as ill (a stomach bug, a cold) are left out:
   // their symptoms and meals say nothing about food.
   const causesOn = new Map(checkins.filter(c => c.causes?.length).map(c => [c.day, c.causes!] as const));
@@ -487,6 +555,8 @@ function trainCore(
     if (!partly[i]) return true;
     if (exposed[i].includes(f)) return true;
     const g = features[f].group;
+    // whether it was eaten close to bed is known for every meal
+    if (g === LATE.key) return true;
     // a meal pattern: known where the meal's calories and macros are, on a fully logged day
     if (isMealKey(g)) return hasNut(i, g) && !partial[i];
     // quick log: free of the groups the person ruled out; the amount of a picked one is unknown
@@ -522,14 +592,19 @@ function trainCore(
   const baseBin = anyCauses ? Uint8Array.from(timeBin, (b, i) => b + (causesOf[i].length ? 8 : 0)) : timeBin;
   const nBase = anyCauses ? 16 : 8;
   const adjust: Adjustment[] = [];
-  const stratify = (c: number, skip: Set<string>) => {
+  // Eating close to bed is compared with the other evening meals (from 6
+  // hours before bed to 2 after), on days like it: 1 = evening, 0 = the rest.
+  const lateFeats = new Set(features.map((f, fi) => (f.group === LATE.key ? fi : -1)).filter(fi => fi >= 0));
+  const eveBin = sleep && lateFeats.size ? Uint8Array.from(eats, (e, i) => (isEvening(e.timestamp, sleep) ? 1 : 0)
+    + (anyCauses && causesOf[i].length ? 2 : 0)) : null;
+  const stratifyWith = (c: number, skip: Set<string>, bin: Uint8Array, nB: number) => {
     const lv = adjust.filter(a => a.c === c && !a.groups.some(g => skip.has(g))).map(a => a.level);
-    if (!lv.length) return { stratum: baseBin, nStrata: nBase };
+    if (!lv.length) return { stratum: bin, nStrata: nB };
     const stratum = new Uint8Array(eats.length);
-    let nStrata = nBase;
+    let nStrata = nB;
     const codes = new Map<string, number>();
     for (let i = 0; i < eats.length; i++) {
-      let key = String(baseBin[i]);
+      let key = String(bin[i]);
       for (const l of lv) key += l[i];
       let code = codes.get(key);
       if (code === undefined) codes.set(key, (code = codes.size));
@@ -538,10 +613,14 @@ function trainCore(
     nStrata = Math.min(codes.size, 256);
     return { stratum, nStrata };
   };
+  const stratify = (c: number, skip: Set<string>) => ({
+    ...stratifyWith(c, skip, baseBin, nBase),
+    ...(eveBin ? { alt: { feats: lateFeats, ...stratifyWith(c, skip, eveBin, 4) } } : {}),
+  });
   const anyFeature = new Map(features.map((f, fi) => [f, fi] as const).filter(([f]) => f.minGrams === 0)
     .map(([f, fi]) => [f.group, fi]));
 
-  const ra = reactionArrays(reactions, windows);
+  const ra = reactionArrays(reactions, windows, nightHours(sleep));
   const classReactions = new Array<number>(NC).fill(0);
   for (const c of ra.cls) classReactions[c]++;
 
@@ -558,7 +637,7 @@ function trainCore(
       n++; if (followed.some(fc => fc[i])) f++;
     });
     return { group: g, label: GROUP_LABEL[g] ?? g, nExposed: n, nExposedFollowed: f };
-  }).filter(s => s.nExposed > 0).sort((a, b) => b.nExposed - a.nExposed);
+  }).filter(s => s.nExposed > 0 && !isPatternKey(s.group)).sort((a, b) => b.nExposed - a.nExposed);
 
   const readiness = {
     days: nDays, daysNeeded: ENGINE.minDays,
@@ -923,10 +1002,10 @@ function trainCore(
   });
 
   // meal patterns are shown apart from foods, worded as patterns
-  const foodSuspects = suspects.filter(s => !s.groups.some(isMealKey));
-  const patterns = suspects.filter(s => s.groups.some(isMealKey));
+  const foodSuspects = suspects.filter(s => !s.groups.some(isPatternKey));
+  const patterns = suspects.filter(s => s.groups.some(isPatternKey));
   base.suspects = foodSuspects;
-  if (mealKeys.length) base.patterns = patterns;
+  if (mealKeys.length || sleep) base.patterns = patterns;
   finishChecks(nullCredits, excluded, suspects);
   base.tests = suggestTests(foods, foodSuspects, reactions);
   if (!windows) base.timing = learnTiming(eats, times, reactions, ra, suspects, amt, shifts, t0, span);
@@ -935,6 +1014,7 @@ function trainCore(
   // Run only on the final pass, as it takes the longest.
   const addLikelihoods = () => {
     const out: ClassLikelihoods[] = [];
+    const causes: CauseLink[] = [];
     const rows = analysedIdx.filter(i => !isQuick[i]);
     const rowOf = new Int32Array(eats.length).fill(-1);
     rows.forEach((i, r) => { rowOf[i] = r; });
@@ -946,12 +1026,36 @@ function trainCore(
       if (count[f] >= ENGINE.minExposed && rows.length - count[f] >= ENGINE.minExposed) { col[f] = cols.length; cols.push(f); }
     });
     if (!cols.length) return;
-    const feats = rows.map(i => exposed[i].filter(f => col[f] >= 0).map(f => col[f]));
-    // covariates: time of day (7 columns after the first block), then each other cause marked for the day
+    // Other causes marked for the day (poor sleep, stress...) are judged like
+    // foods: each has its own small starting chance of playing a part, so the
+    // model says how likely each is to be involved, beside the foods, with the
+    // same guard against chance links. They come after the foods' columns.
+    const causeRows = causeIdx.map((_, k) => rows.filter(i => causesOf[i].includes(k)).length);
+    const causeCols = causeIdx.map((_, k) => k)
+      .filter(k => causeRows[k] >= ENGINE.minExposed && rows.length - causeRows[k] >= ENGINE.minExposed);
+    const causeCol = new Int32Array(causeIdx.length).fill(-1);
+    causeCols.forEach((k, j) => { causeCol[k] = cols.length + j; });
+    const feats = rows.map(i => [...exposed[i].filter(f => col[f] >= 0).map(f => col[f]),
+      ...causesOf[i].filter(k => causeCol[k] >= 0).map(k => causeCol[k])]);
+    // covariates: time of day (7 columns after the first block)
     const NT = 7;
-    const covs = rows.map(i => [...(timeBin[i] ? [timeBin[i] - 1] : []), ...causesOf[i].map(k => NT + k)]);
+    const covs = rows.map(i => {
+      if (!sleep) return timeBin[i] ? [timeBin[i] - 1] : [];
+      // With a bedtime set, the blocks run from it instead of from midnight,
+      // and the 3 hours before bed share a block with the 3 before those, so
+      // eating late is judged against other evening meals (as in the chance
+      // check), not soaked up by its own time-of-day term. Reference: the
+      // block 9 to 12 hours after bed (breakfast for most people).
+      const d = new Date(eats[i].timestamp);
+      const rb = Math.floor((((d.getHours() * 60 + d.getMinutes()) - sleep.bed + 180 + 1440) % 1440) / 180);
+      const code = rb === 0 ? 7 : rb;
+      return code === 4 ? [] : [code - 1];
+    });
     const foodNames = [...new Set(cols.map(f => features[f].group))];
-    const groupOf = Int32Array.from(cols, f => foodNames.indexOf(features[f].group));
+    const causeKeys = causeCols.map(k => CAUSE_PREFIX + causeIdx[k]);
+    // every column's name: a food (group) for the foods, "cause:..." for the causes
+    const colName = [...cols.map(f => features[f].group), ...causeKeys];
+    const groupOf = Int32Array.from(colName, (g, j) => (j < cols.length ? foodNames.indexOf(g) : foodNames.length + j - cols.length));
     SYMPTOM_CLASSES.forEach((cls, c) => {
       if (classReactions[c] < ENGINE.minReactions) return;
       const y = Uint8Array.from(rows, i => followed[c][i]);
@@ -968,10 +1072,13 @@ function trainCore(
         if (rr.length) cands.push({ rows: Int32Array.from(rr), k: Float64Array.from(kk) });
       }
       if (!cands.length) return;
-      const nCov = NT + causeIdx.length;
-      const input = { y, feats, covs, nFeat: cols.length, nCov,
-        // a food with no known route to this kind of symptom starts with a smaller chance
-        priorInclusion: foodNames.map(g => Math.min(0.5, BAYES_PRIOR_FOODS / foodNames.length) * (plausible(g, cls) ? 1 : IMPLAUSIBLE_PRIOR)),
+      const nCov = NT;
+      const input = { y, feats, covs, nFeat: colName.length, nCov,
+        // a food or cause with no known route to this kind of symptom starts with a smaller chance
+        priorInclusion: [
+          ...foodNames.map(g => Math.min(0.5, BAYES_PRIOR_FOODS / foodNames.length) * (plausible(g, cls) ? 1 : IMPLAUSIBLE_PRIOR)),
+          ...causeCols.map(k => CAUSE.prior * (causePlausible(causeIdx[k] as OtherCause, cls) ? 1 : IMPLAUSIBLE_PRIOR)),
+        ],
         groupOf, cands };
       // which foods are involved comes from the first fit; how much they
       // raise the chance (scan chances, guided tests) from the second, which
@@ -986,7 +1093,7 @@ function trainCore(
       // time of day only: chances are for an ordinary day, with none of the other causes
       const timeEff = (smp: Float32Array, r: number) => (covs[r].length && covs[r][0] < NT ? smp[1 + covs[r][0]] : 0);
       const judge = (names: string[]) => {
-        const mine = new Set(cols.map((f, j) => (names.includes(features[f].group) ? j : -1)).filter(j => j >= 0));
+        const mine = new Set(colName.map((g, j) => (names.includes(g) ? j : -1)).filter(j => j >= 0));
         const its: { r: number; fs: number[] }[] = [];
         feats.forEach((fs, r) => { const m = fs.filter(j => mine.has(j)); if (m.length) its.push({ r, fs: m }); });
         const read = (f: typeof fit) => {
@@ -1036,14 +1143,36 @@ function trainCore(
         posterior: { features: keepCols.map(j => ({ group: features[cols[j]].group, minGrams: features[cols[j]].minGrams })), samples,
           ...(usual != null ? { usual: Math.round(usual * 1000) / 1000 } : {}) } });
       for (const s of [...base.suspects, ...(base.patterns ?? [])]) if (s.symptomClass === cls) s.probability = judge(s.groups).p;
+      // other causes the model gives a real chance of playing a part
+      causeCols.forEach((k, j) => {
+        const cause = causeIdx[k] as OtherCause;
+        if (!causeReported(cause, cls)) return;
+        const on = rows.filter(i => causesOf[i].includes(k)), off = rows.filter(i => !causesOf[i].includes(k));
+        const nMealsFollowed = on.filter(i => followed[c][i]).length, nOtherFollowed = off.filter(i => followed[c][i]).length;
+        const nDays = new Set(checkins.filter(ci => !illDay(ci.day) && ci.causes?.includes(cause)).map(ci => ci.day)).size;
+        if (nDays < CAUSE.minDays || nMealsFollowed < ENGINE.minSupport
+          || !(nMealsFollowed / on.length > nOtherFollowed / Math.max(1, off.length))) return;
+        const r = judge([causeKeys[j]]);
+        if (r.p < CAUSE.show) return;
+        causes.push({ cause, symptomClass: cls, probability: r.p, riskWithout: r.riskWithout, riskWith: r.riskWith,
+          nDays, nMeals: on.length, nMealsFollowed, nOther: off.length, nOtherFollowed });
+      });
     });
     base.likelihoods = out;
+    if (causeIdx.length) base.causes = causes.sort((a, b) => b.probability - a.probability);
   };
   return { state: base, addLikelihoods };
 }
 
 /** Foods expected to be involved per kind of symptom before seeing any logs. */
 export const BAYES_PRIOR_FOODS = 1;
+/**
+ * Other causes in the all-foods model (see addLikelihoods): the starting
+ * chance each plays a part in a kind of symptom, and what it takes to be
+ * shown: marked on at least minDays days, and at least `show` chance.
+ */
+export const CAUSE = { prior: 0.3, minDays: 5, show: 0.5 };
+const CAUSE_PREFIX = 'cause:';
 
 /**
  * How long after eating this person's symptoms start, per kind of symptom,
@@ -1100,7 +1229,7 @@ function learnTiming(
       return maxH;
     };
     const lo = Math.max(minH, q(0.1) / 2), hi = Math.min(maxH, q(0.9) * 2);
-    const symptoms = [...new Set(reactions.filter(r => CLASS_OF[r.symptom] === cls).map(r => r.symptom))]
+    const symptoms = [...new Set(reactions.filter(r => classOf(r.symptom) === cls).map(r => r.symptom))]
       // a symptom whose general window doesn't overlap the learned one (constipation) keeps its own
       .filter(k => { const [a, b] = symptomDef(k).windowHours; return a < hi && b > lo; });
     if (!symptoms.length) return;
@@ -1203,7 +1332,7 @@ function suggestTests(eats: EatEvent[], suspects: Suspect[], reactions: Reaction
   };
   const allSuspectGroups = new Set(suspects.flatMap(s => s.groups));
   suspects.forEach(s => {
-    const severe = reactions.some(r => r.severity === 3 && CLASS_OF[r.symptom] === s.symptomClass);
+    const severe = reactions.some(r => r.severity === 3 && classOf(r.symptom) === s.symptomClass);
     const base = { symptomClass: s.symptomClass, suspectGroups: s.groups, suspectLabels: s.labels, severe };
     if (s.groups.length > 1) out.push({ kind: 'aliased', ...base });
 

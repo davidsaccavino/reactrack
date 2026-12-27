@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import type { EatEvent, ModelState, Suspect, GroupCheck, ClassCounts, SymptomClass } from '../types';
+import type { CauseLink, EatEvent, ModelState, OtherCause, Suspect, GroupCheck, ClassCounts, SymptomClass } from '../types';
 import { CLASS_LABEL } from '../types';
 import { fmtGrams, useCheckins, useEats, useNutrition, useReactions } from '../hooks';
 import { patternName } from '../lib/mealPatterns';
@@ -33,7 +33,7 @@ export default function ResultsSection({ model }: { model?: ModelState }) {
     <>
       {!model.ready && <ReadinessCard r={model.readiness} />}
 
-      {model.ready && model.suspects.length === 0 && !model.patterns?.length && (
+      {model.ready && model.suspects.length === 0 && !model.patterns?.length && !model.causes?.length && (
         <div className="card appear">
           <div className="card-head">
             <span className="card-icon"><Icon name="sparkle" size={20} /></span>
@@ -54,6 +54,11 @@ export default function ResultsSection({ model }: { model?: ModelState }) {
       {!!model.patterns?.length && <>
         <h2>Meal patterns</h2>
         {rankLinks(model.patterns).map((s, i) => <PatternCard key={`${s.groups.join('+')}-${s.symptomClass}`} s={s} delay={i * 80} />)}
+      </>}
+
+      {!!model.causes?.length && <>
+        <h2>Other things linked</h2>
+        {model.causes.map((c, i) => <CauseCard key={`${c.cause}-${c.symptomClass}`} c={c} delay={i * 80} />)}
       </>}
 
     </>
@@ -260,6 +265,53 @@ function PatternCard({ s, delay }: { s: Suspect; delay: number }) {
           <p>
             It isn't a diagnosis. Smaller meals, or spreading the same food over the day, is one way to see whether
             symptoms ease. If they keep happening, mention the pattern to your doctor.
+          </p>
+        </div>
+      </details>
+    </div>
+  );
+}
+
+/** The days a check-in cause marks, as the title of its card. */
+const CAUSE_DAYS: Record<OtherCause, string> = {
+  poor_sleep: 'Days you slept badly', alcohol: 'Days you had alcohol', pain_reliever: 'Days you took a pain reliever',
+  hard_exercise: 'Days with a hard workout', stress: 'Stressful days', period: 'Days on your period',
+  new_medicine: 'Days with a new medicine or supplement', illness: 'Days you felt ill',
+};
+
+/** Something marked on the check-in that the all-foods model links to a kind of symptom. */
+function CauseCard({ c, delay }: { c: CauseLink; delay: number }) {
+  const strength = strengthOf(rateRatio(c.nMealsFollowed, c.nMeals, c.nOtherFollowed, c.nOther), undefined, c.probability);
+  const sym = CLASS_LABEL[c.symptomClass];
+  const title = CAUSE_DAYS[c.cause];
+  return (
+    <div className="card appear" style={{ animationDelay: `${delay}ms` }}>
+      <div className="card-head">
+        <span className="card-icon symptom"><Icon name={CLASS_ICON[c.symptomClass]} size={20} /></span>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="link-title">{title}</div>
+          <div className="muted small">{cap(sym)} more often on these days, {Math.round(c.probability * 100)}% chance it plays a part</div>
+        </div>
+        <StrengthScale level={STRENGTH_LEVEL[strength]} word={STRENGTH_WORD[strength]} />
+      </div>
+      <CompareDots label="Meals on these days" k={c.nMealsFollowed} n={c.nMeals} tone="focus" />
+      <CompareDots label="Meals on other days" k={c.nOtherFollowed} n={c.nOther} tone="base" />
+      <div className="viz-legend" style={{ marginTop: 0 }}>
+        <span><i style={{ background: 'var(--symptom)' }} />Symptoms followed</span>
+        <span><i style={{ border: '1.5px solid var(--outline)' }} />No symptoms</span>
+      </div>
+      <details className="more">
+        <summary>What does this mean?</summary>
+        <div className="more-body stack">
+          <p>
+            You marked this on {c.nDays} check-ins. Judged beside every food you logged, {sym} followed meals on those days
+            more often than chance would explain, and ReacTrack checked your foods with these days taken into account, so
+            a food you mostly ate on them isn't blamed for them.
+          </p>
+          <p>
+            It's a pattern in your own logs, not proof of a cause, and it can run the other way: a bad night or a stressful
+            day can follow symptoms as well as bring them on. It isn't a diagnosis. If it keeps happening, it's worth
+            mentioning to your doctor.
           </p>
         </div>
       </details>

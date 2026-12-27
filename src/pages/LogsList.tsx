@@ -65,7 +65,7 @@ export default function LogsList() {
                     {it.r.severity === 1 ? 'mild' : it.r.severity === 2 ? 'moderate' : 'severe'}
                   </span>
                 </div>
-                <div className="muted small">{fmtTime(it.t)}{it.r.notes ? ` · ${it.r.notes}` : ''}</div>
+                <div className="muted small">{fmtTime(it.t)}{it.r.overnight ? ' · woke up with it' : ''}{it.r.notes ? ` · ${it.r.notes}` : ''}</div>
               </div>
               <button className="timeline-del" aria-label={`Delete ${symptomDef(it.r.symptom).label}`} onClick={() => db.reactions.delete(it.r.id!)}><Icon name="close" size={20} /></button>
             </div>

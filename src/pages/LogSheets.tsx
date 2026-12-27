@@ -1,8 +1,14 @@
 import { useRef, useState } from 'react';
 import { db, noteUserWrite } from '../db';
-import { CLASS_OF, SYMPTOMS, type SymptomKey, type PortionSize, type StoolForm } from '../types';
+import {
+  CLASS_LABEL, ONSET_ORDER, ONSET_PRESETS, SYMPTOMS, SYMPTOM_CLASSES, classOf, symptomDef,
+  type OnsetPreset, type SymptomClass, type SymptomId, type PortionSize, type StoolForm,
+} from '../types';
+import { saveCustomSymptoms } from '../db';
+import { makeCustomSymptom, MAX_LABEL } from '../lib/customSymptoms';
+import { nightHours } from '../lib/inference';
 import { STOOL_FORMS } from '../lib/stool';
-import { useEats, useKnownAllergies, useNutrition, fmtTime, toLocalInput, fromLocalInput, eatDetail } from '../hooks';
+import { useEats, useKnownAllergies, useNutrition, useCustomSymptoms, useSleepTimes, fmtTime, toLocalInput, fromLocalInput, eatDetail } from '../hooks';
 import { COMMON_ALLERGIES, COMMON_SENSITIVITIES, groupName } from '../lib/allergies';
 import { exposuresForPortion } from '../lib/off';
 import { celebrate, haptic } from '../lib/feel';
@@ -137,17 +143,21 @@ function BowelForm({ onDone }: { onDone: () => void }) {
 }
 
 function SymptomForm({ onDone }: { onDone: () => void }) {
-  const [symptom, setSymptom] = useState<SymptomKey | null>(null);
+  const custom = useCustomSymptoms();
+  const sleep = useSleepTimes();
+  const [symptom, setSymptom] = useState<SymptomId | null>(null);
   const [severity, setSeverity] = useState<1 | 2 | 3>(2);
   const [when, setWhen] = useState<When>(NOW);
+  const [overnight, setOvernight] = useState(false);
   const [notes, setNotes] = useState('');
+  const [adding, setAdding] = useState(false);
   const [done, setDone] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
 
   const save = async () => {
     if (!symptom || done) return;
     const id = await db.reactions.add({
-      timestamp: whenToTime(when), symptom, severity, notes: notes.trim() || undefined,
+      timestamp: whenToTime(when), symptom, severity, notes: notes.trim() || undefined, ...(overnight ? { overnight: true } : {}),
     });
     await noteUserWrite();
     setDone(true);
@@ -155,19 +165,42 @@ function SymptomForm({ onDone }: { onDone: () => void }) {
     setTimeout(onDone, 750);
   };
 
-  const def = symptom ? SYMPTOMS.find(s => s.key === symptom)! : null;
+  // the built-in symptoms, the person's own before "Other"
+  const mine = (custom ?? []).filter(c => !c.hidden).map(c => ({ key: c.key as SymptomId, label: c.label }));
+  const tiles = [...SYMPTOMS.slice(0, -1), ...mine, SYMPTOMS[SYMPTOMS.length - 1]];
+  const def = symptom ? symptomDef(symptom) : null;
+  const ownSel = symptom && custom?.find(c => c.key === symptom);
+  const night = overnight ? nightHours(sleep ?? undefined) : 0;
+  const hide = async () => {
+    if (!ownSel || !custom) return;
+    await saveCustomSymptoms(custom.map(c => (c.key === ownSel.key ? { ...c, hidden: true } : c)));
+    setSymptom(null);
+  };
   return (
     <div>
       <div className="field-label">What do you feel?</div>
       <div className="tile-grid">
-        {SYMPTOMS.map(s => (
-          <button key={s.key} className={`tile ${CLASS_OF[s.key]}${symptom === s.key ? ' sel' : ''}`}
-            onClick={() => { haptic(); setSymptom(s.key); }}>
-            <span className="tile-ico"><Icon name={CLASS_ICON[CLASS_OF[s.key]]} size={24} /></span>
+        {tiles.map(s => (
+          <button key={s.key} className={`tile ${classOf(s.key)}${symptom === s.key ? ' sel' : ''}`}
+            onClick={() => { haptic(); setSymptom(s.key); setAdding(false); }}>
+            <span className="tile-ico"><Icon name={CLASS_ICON[classOf(s.key)]} size={24} /></span>
             {s.label}
           </button>
         ))}
+        <button className={`tile other${adding ? ' sel' : ''}`} onClick={() => { haptic(); setAdding(a => !a); }} aria-expanded={adding}>
+          <span className="tile-ico"><Icon name="log" size={24} /></span>
+          Add your own
+        </button>
       </div>
+      {adding && custom && (
+        <AddSymptom existing={custom} onAdded={key => { setSymptom(key); setAdding(false); }} onCancel={() => setAdding(false)} />
+      )}
+      {ownSel && (
+        <div className="muted small" style={{ marginTop: -8, marginBottom: 12 }}>
+          Compared with your other {CLASS_LABEL[ownSel.kind]}, starting {ONSET_PRESETS[ownSel.onset].label.toLowerCase()} after eating.{' '}
+          <button className="text" style={{ padding: 0, fontSize: 'inherit' }} onClick={hide}>Take it off this list</button>
+        </div>
+      )}
       <div className="field-label">How strong?</div>
       <div className="intensity">
         {SEVERITY.map(s => (
@@ -176,8 +209,13 @@ function SymptomForm({ onDone }: { onDone: () => void }) {
           </button>
         ))}
       </div>
-      <WhenPicker label="When did it start?" value={when} onChange={setWhen} />
-      {def && <LookbackBar window={def.windowHours} />}
+      <WhenPicker label={overnight ? 'When did you notice it?' : 'When did it start?'} value={when} onChange={setWhen} />
+      <div className="chips" style={{ marginTop: -4 }}>
+        <button className={`chip${overnight ? ' sel' : ''}`} aria-pressed={overnight} onClick={() => { haptic(); setOvernight(o => !o); }}>
+          {overnight && <Icon name="check" size={14} />}I woke up with it
+        </button>
+      </div>
+      {def && <LookbackBar window={[def.windowHours[0], def.windowHours[1] + night]} />}
       <label className="field">Notes (optional)
         <input value={notes} onChange={e => setNotes(e.target.value)} placeholder="anything unusual" />
       </label>
@@ -188,9 +226,61 @@ function SymptomForm({ onDone }: { onDone: () => void }) {
   );
 }
 
+const KIND_WORD: Record<SymptomClass, string> = { gi: 'Gut', skin: 'Skin', neuro: 'Head or energy', other: 'Something else' };
+
+/** A symptom of the person's own: its name, the kind it is compared with, and how soon it starts. */
+function AddSymptom({ existing, onAdded, onCancel }: {
+  existing: import('../types').CustomSymptom[]; onAdded: (key: SymptomId) => void; onCancel: () => void;
+}) {
+  const [name, setName] = useState('');
+  const [kind, setKind] = useState<SymptomClass>('gi');
+  const [onset, setOnset] = useState<OnsetPreset>('hours');
+  const [taken, setTaken] = useState(false);
+  const add = async () => {
+    // a hidden one with the same name comes back rather than being added twice
+    const back = existing.find(c => c.hidden && c.label.trim().toLowerCase() === name.trim().toLowerCase());
+    if (back) {
+      await saveCustomSymptoms(existing.map(c => (c.key === back.key ? { ...c, hidden: false, kind, onset } : c)));
+      onAdded(back.key);
+      return;
+    }
+    const c = makeCustomSymptom(name, kind, onset, existing);
+    if (!c) { setTaken(true); return; }
+    await saveCustomSymptoms([...existing, c]);
+    onAdded(c.key);
+  };
+  return (
+    <div className="card flat" style={{ padding: '12px 14px', marginBottom: 14 }}>
+      <label className="field">Name
+        <input value={name} maxLength={MAX_LABEL} onChange={e => { setName(e.target.value); setTaken(false); }} placeholder="e.g. joint pain, brain fog" />
+      </label>
+      {taken && <div className="muted small" style={{ marginTop: -8, marginBottom: 10 }}>That's already on the list.</div>}
+      <div className="field-label">What kind of symptom is it?</div>
+      <div className="chips">
+        {SYMPTOM_CLASSES.map(k => (
+          <button key={k} className={`chip${kind === k ? ' sel' : ''}`} aria-pressed={kind === k} onClick={() => { haptic(); setKind(k); }}>{KIND_WORD[k]}</button>
+        ))}
+      </div>
+      <div className="field-label">How soon after eating does it usually start?</div>
+      <div className="chips">
+        {ONSET_ORDER.map(o => (
+          <button key={o} className={`chip${onset === o ? ' sel' : ''}`} aria-pressed={onset === o} onClick={() => { haptic(); setOnset(o); }}>{ONSET_PRESETS[o].label}</button>
+        ))}
+      </div>
+      <div className="muted small" style={{ marginBottom: 10 }}>
+        ReacTrack looks for foods linked to it together with your other {CLASS_LABEL[kind]}.
+      </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button className="primary" disabled={!name.trim()} onClick={add}>Add symptom</button>
+        <button className="tonal" onClick={onCancel}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
 /** The hours before a symptom whose meals it's linked to, as a shaded bar. */
 function LookbackBar({ window: [w0, w1] }: { window: [number, number] }) {
-  const span = w1 > 24 ? 48 : 24;
+  const span = w1 > 24 ? Math.ceil(w1 / 24) * 24 : 24;
   const pos = (h: number) => `${(1 - h / span) * 100}%`;
   const fmt = (h: number) => h < 1 ? `${Math.round(h * 60)} min` : `${h} h`;
   return (

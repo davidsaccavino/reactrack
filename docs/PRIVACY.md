@@ -7,8 +7,8 @@ that line up with your symptoms. It is built so that your logs stay with you.
 
 ## What stays on your phone
 
-Everything you enter stays on your device: meals, symptoms, bowel movements, daily check-ins,
-your allergy list, scanned products and the patterns the app finds. ReacTrack
+Everything you enter stays on your device: meals, symptoms (including ones you add yourself),
+bowel movements, daily check-ins, your usual sleep times, your allergy list, scanned products and the patterns the app finds. ReacTrack
 has no account, no server of its own and no analytics or ads. Nobody, including
 the developer, can see your logs. In the web version, the same data lives in
 your browser's storage instead.
