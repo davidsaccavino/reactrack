@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie';
-import type { Product, EatEvent, ReactionEvent, CheckIn, Recipe, BowelEvent } from './types';
+import type { Product, EatEvent, ReactionEvent, CheckIn, Recipe, BowelEvent, CustomSymptom, SleepTimes } from './types';
+import { setCustomSymptoms } from './types';
 import { MAPPING_VERSION } from './lib/triggers';
 import { ESTIMATE_VERSION } from './lib/massEstimate';
 import { regroupProduct, exposuresForPortion } from './lib/off';
@@ -9,6 +10,7 @@ import { NUTRITION_KEY, isMealNutrients, parseNutritionSettings, type NutritionS
 import { isRecipe, upgradeFoodMeal } from './lib/foods';
 import { isWeightEntry, type WeightEntry } from './lib/energy';
 import { isBowelEvent } from './lib/stool';
+import { CUSTOM_SYMPTOMS_KEY, SLEEP_KEY, mergeCustomSymptoms, parseCustomSymptoms, parseSleepTimes } from './lib/customSymptoms';
 
 export interface MetaRow { key: string; value: unknown }
 
@@ -130,6 +132,8 @@ export interface ExportBundle {
   recipes?: Recipe[];              // saved meals and recipes (files from before food search have none)
   weights?: WeightEntry[];         // weigh-ins (files from before the weight log have none)
   bowels?: BowelEvent[];           // bowel movements (files from before the bowel log have none)
+  customSymptoms?: CustomSymptom[]; // symptoms the person added (files from before them have none)
+  sleep?: SleepTimes;              // usual bedtime and waking time, if set
 }
 
 export async function getKnownAllergies(): Promise<KnownAllergy[]> {
@@ -143,10 +147,28 @@ export async function saveKnownAllergies(list: KnownAllergy[]) {
   await noteUserWrite();
 }
 
+export async function getCustomSymptomList(): Promise<CustomSymptom[]> {
+  return parseCustomSymptoms(await getMeta(CUSTOM_SYMPTOMS_KEY));
+}
+export async function saveCustomSymptoms(list: CustomSymptom[]) {
+  setCustomSymptoms(list);
+  await setMeta(CUSTOM_SYMPTOMS_KEY, list);
+  await noteUserWrite();
+}
+export async function getSleepTimes(): Promise<SleepTimes | undefined> {
+  return parseSleepTimes(await getMeta(SLEEP_KEY));
+}
+/** Set or (with undefined) clear the usual sleep times. */
+export async function saveSleepTimes(t: SleepTimes | undefined) {
+  if (t) await setMeta(SLEEP_KEY, t); else await db.meta.delete(SLEEP_KEY);
+  await noteUserWrite();
+}
+
 export async function exportAll(): Promise<ExportBundle> {
-  const [products, eats, reactions, checkins, knownAllergies, nutrition, recipes, weights, bowels] = await Promise.all([
+  const [products, eats, reactions, checkins, knownAllergies, nutrition, recipes, weights, bowels, customSymptoms, sleep] = await Promise.all([
     db.products.toArray(), db.eats.toArray(), db.reactions.toArray(), db.checkins.toArray(), getKnownAllergies(),
     db.meta.get(NUTRITION_KEY), db.recipes.toArray(), db.weights.toArray(), db.bowels.toArray(),
+    getCustomSymptomList(), getSleepTimes(),
   ]);
   return {
     version: 2, exportedAt: Date.now(), mappingVersion: MAPPING_VERSION, products, eats, reactions, checkins, knownAllergies,
@@ -154,6 +176,8 @@ export async function exportAll(): Promise<ExportBundle> {
     ...(recipes.length ? { recipes } : {}),
     ...(weights.length ? { weights } : {}),
     ...(bowels.length ? { bowels } : {}),
+    ...(customSymptoms.length ? { customSymptoms } : {}),
+    ...(sleep ? { sleep } : {}),
   };
 }
 
@@ -204,6 +228,9 @@ export function parseBundle(raw: unknown): ExportBundle {
     ...(Array.isArray(raw.recipes) && raw.recipes.length ? { recipes: raw.recipes as Recipe[] } : {}),
     ...(Array.isArray(raw.weights) && raw.weights.length ? { weights: raw.weights as WeightEntry[] } : {}),
     ...(Array.isArray(raw.bowels) && raw.bowels.length ? { bowels: raw.bowels as BowelEvent[] } : {}),
+    ...(Array.isArray(raw.customSymptoms) && parseCustomSymptoms(raw.customSymptoms).length
+      ? { customSymptoms: parseCustomSymptoms(raw.customSymptoms) } : {}),
+    ...(parseSleepTimes(raw.sleep) ? { sleep: parseSleepTimes(raw.sleep) } : {}),
   };
 }
 
@@ -238,6 +265,17 @@ export async function importAll(raw: unknown, mode: 'merge' | 'replace') {
       const merged = [...mine, ...bundle.knownAllergies.filter(a => !mine.some(m => m.id === a.id))];
       await db.meta.put({ key: ALLERGIES_KEY, value: merged });
       await db.meta.put({ key: ALLERGY_SETUP_KEY, value: Date.now() });
+    }
+    // Symptoms the person added: a merge keeps this device's and adds the file's new ones
+    if (bundle.customSymptoms) {
+      const mine = mode === 'merge' ? parseCustomSymptoms((await db.meta.get(CUSTOM_SYMPTOMS_KEY))?.value) : [];
+      const list = mergeCustomSymptoms(mine, bundle.customSymptoms);
+      await db.meta.put({ key: CUSTOM_SYMPTOMS_KEY, value: list });
+      setCustomSymptoms(list);
+    }
+    // Sleep times: like nutrition settings, a merge keeps a choice already made here
+    if (bundle.sleep && (mode === 'replace' || !(await db.meta.get(SLEEP_KEY)))) {
+      await db.meta.put({ key: SLEEP_KEY, value: bundle.sleep });
     }
     // Nutrition settings: a replace takes the file's; a merge keeps a choice
     // already made on this device.

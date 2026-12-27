@@ -2,7 +2,9 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState } from 'react';
 import { db } from './db';
 import { trainModel } from './lib/inference';
-import type { ModelState, EatEvent, ReactionEvent, CheckIn, Product } from './types';
+import type { ModelState, EatEvent, ReactionEvent, CheckIn, Product, CustomSymptom, SleepTimes } from './types';
+import { setCustomSymptoms } from './types';
+import { CUSTOM_SYMPTOMS_KEY, SLEEP_KEY, parseCustomSymptoms, parseSleepTimes } from './lib/customSymptoms';
 import { NUTRITION_KEY, dailyTotals, engineMeals, parseNutritionSettings, type DayTotals, type NutritionSettings } from './lib/nutrition';
 import { amountText } from './lib/foods';
 import { dayNumber, estimateExpenditure, fullDayIntake, weightTrend, type Estimate, type Trend, type WeightEntry } from './lib/energy';
@@ -25,6 +27,20 @@ export function useBowels() {
 
 export function useCheckins() {
   return useLiveQuery(() => db.checkins.toArray(), []) ?? undefined;
+}
+
+/** Symptoms the person added, hidden ones included (undefined while loading). */
+export function useCustomSymptoms(): CustomSymptom[] | undefined {
+  return useLiveQuery(async () => {
+    const list = parseCustomSymptoms((await db.meta.get(CUSTOM_SYMPTOMS_KEY))?.value);
+    setCustomSymptoms(list);
+    return list;
+  }, []);
+}
+
+/** The usual sleep times: null when not set, undefined while loading. */
+export function useSleepTimes(): SleepTimes | null | undefined {
+  return useLiveQuery(async () => parseSleepTimes((await db.meta.get(SLEEP_KEY))?.value) ?? null, []);
 }
 
 /** Every cached product, by barcode (undefined while loading). */
@@ -143,19 +159,22 @@ function getWorker(): Worker | null {
 }
 
 let nextId = 1;
-function train(eats: EatEvent[], reactions: ReactionEvent[], checkins: CheckIn[], checkGroups: string[]): Promise<ModelState> {
+function train(
+  eats: EatEvent[], reactions: ReactionEvent[], checkins: CheckIn[], checkGroups: string[],
+  customSymptoms: CustomSymptom[], sleep: SleepTimes | undefined,
+): Promise<ModelState> {
   const w = getWorker();
-  if (!w) return Promise.resolve(trainModel(eats, reactions, checkins, checkGroups));
+  if (!w) return Promise.resolve(trainModel(eats, reactions, checkins, checkGroups, { sleep }));
   const id = nextId++;
   return new Promise((resolve) => {
     const onMsg = (ev: MessageEvent<{ id: number; model?: ModelState; error?: string }>) => {
       if (ev.data.id !== id) return;
       w.removeEventListener('message', onMsg);
       // if the worker failed, fall back to training here
-      resolve(ev.data.model ?? trainModel(eats, reactions, checkins, checkGroups));
+      resolve(ev.data.model ?? trainModel(eats, reactions, checkins, checkGroups, { sleep }));
     };
     w.addEventListener('message', onMsg);
-    w.postMessage({ id, eats, reactions, checkins, checkGroups });
+    w.postMessage({ id, eats, reactions, checkins, checkGroups, customSymptoms, sleep });
   });
 }
 
@@ -168,21 +187,25 @@ export function useModel(): ModelState | undefined {
   const products = useProducts();
   const nutritionOn = useNutrition()?.enabled;
   const allergies = useKnownAllergies();
+  const customSymptoms = useCustomSymptoms();
+  const sleep = useSleepTimes();
   const checkKey = allergies ? suspectedGroups(allergies).sort().join(',') : undefined;
   const [model, setModel] = useState<ModelState | undefined>();
   const gen = useRef(0);
   useEffect(() => {
-    if (!eats || !reactions || !bowels || !checkins || !products || checkKey === undefined) return;
+    if (!eats || !reactions || !bowels || !checkins || !products || checkKey === undefined || !customSymptoms || sleep === undefined) return;
     const mine = ++gen.current;
     // short debounce: a quick run of edits retrains once
     const t = setTimeout(() => {
       // meal patterns (calories and macros) only for people who track nutrition
       // hard and loose stools count as gut symptoms beside the logged ones
-      train(engineMeals(eats, products, !!nutritionOn), engineReactions(reactions, bowels), checkins, checkKey ? checkKey.split(',') : [])
+      // the person's own symptoms (their kinds and onset windows) and sleep times go to the worker too
+      train(engineMeals(eats, products, !!nutritionOn), engineReactions(reactions, bowels), checkins, checkKey ? checkKey.split(',') : [],
+        customSymptoms, sleep ?? undefined)
         .then(m => { if (gen.current === mine) setModel(m); });
     }, 150);
     return () => clearTimeout(t);
-  }, [eats, reactions, bowels, checkins, products, nutritionOn, checkKey]);
+  }, [eats, reactions, bowels, checkins, products, nutritionOn, checkKey, customSymptoms, sleep]);
   return model;
 }
 

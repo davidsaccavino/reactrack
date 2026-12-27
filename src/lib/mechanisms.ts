@@ -19,7 +19,7 @@
 // The lists are broad on purpose (an allergen can show in the gut or the
 // skin; fatigue often comes with gut trouble); they leave out pairs with no
 // known route, such as a FODMAP and hives.
-import type { SymptomClass } from '../types';
+import type { OtherCause, SymptomClass } from '../types';
 
 type Kinds = SymptomClass[];
 const GUT: Kinds = ['gi'];
@@ -55,6 +55,8 @@ export const MECHANISMS: Record<string, Kinds> = {
   oats: GUT_SKIN, yeast: GUT_SKIN, seed_oils: GUT,
   // Meal patterns (lib/inference.ts MEAL_KEYS)
   'meal:fat': GUT_TIRED, 'meal:fiber': GUT, 'meal:sugars': ['gi', 'neuro'], 'meal:kcal': ['gi', 'neuro'],
+  // Eating close to bed (lib/inference.ts LATE): heartburn lying down, and a poorer night after
+  late_meal: ['gi', 'neuro'],
   // Daily totals (lib/inference.ts LOAD_KEYS)
   'load:histamine': ALL, 'load:fodmap': GUT,
 };
@@ -67,4 +69,27 @@ export function plausible(group: string, cls: SymptomClass): boolean {
   if (cls === 'other') return true;
   const kinds = MECHANISMS[group];
   return !kinds || kinds.includes(cls);
+}
+
+/**
+ * Other things marked on the check-in, with the kinds of symptom they have a
+ * known route to. Alcohol, stress and a new medicine or supplement can reach
+ * every kind; pain relievers (the stomach, for anti-inflammatories), poor
+ * sleep, hard exercise and a period mostly the gut and headache or tiredness.
+ */
+export const CAUSE_MECHANISMS: Record<Exclude<OtherCause, 'illness'>, Kinds> = {
+  poor_sleep: GUT_TIRED, alcohol: ALL, pain_reliever: GUT, hard_exercise: GUT_TIRED,
+  stress: ALL, period: GUT_TIRED, new_medicine: ALL,
+};
+export function causePlausible(cause: OtherCause, cls: SymptomClass): boolean {
+  if (cls === 'other' || cause === 'illness') return true;
+  return CAUSE_MECHANISMS[cause].includes(cls);
+}
+/**
+ * Links shown to the person. A pain reliever is often taken because of a
+ * headache, so a link from it to headaches would mostly be the headache
+ * leading to the pill: it is adjusted for, never shown.
+ */
+export function causeReported(cause: OtherCause, cls: SymptomClass): boolean {
+  return cause !== 'illness' && !(cause === 'pain_reliever' && (cls === 'neuro' || cls === 'other'));
 }

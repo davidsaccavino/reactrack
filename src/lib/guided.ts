@@ -16,7 +16,7 @@
 // with no food already linked to it eaten in that time), the test is to skip the
 // food for two weeks, not to eat it.
 import type { EatEvent, ModelState, ReactionEvent, SymptomClass } from '../types';
-import { CLASS_OF } from '../types';
+import { classOf } from '../types';
 import { LOAD, LOAD_KEYS } from './inference';
 import { mealFeatures, riskSamples, spread } from './predict';
 
@@ -133,10 +133,10 @@ export function planGuidedTests(
   for (const cl of model.likelihoods) {
     const c = cl.symptomClass;
     const post = cl.posterior;
-    const severeTimes = reactions.filter(r => CLASS_OF[r.symptom] === c && r.severity === 3).map(r => r.timestamp);
+    const severeTimes = reactions.filter(r => classOf(r.symptom) === c && r.severity === 3).map(r => r.timestamp);
     // how soon after eating a symptom of this kind can come: the person's own timing, else the general window
     const hours = model.timing?.find(t => t.symptomClass === c)?.hi ?? GUIDED.severeHours;
-    const perDay = reactions.filter(r => (CLASS_OF[r.symptom] ?? 'other') === c).length / days;
+    const perDay = reactions.filter(r => classOf(r.symptom) === c).length / days;
     const unsure = cl.foods.filter(f => f.p >= GUIDED.minChance && f.p <= GUIDED.maxChance && !avoid.has(f.group));
     if (!unsure.length) continue;
     // foods already linked to this kind of symptom: never in a test meal

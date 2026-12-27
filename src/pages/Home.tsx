@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import type { ModelState, OtherCause } from '../types';
 import { CLASS_LABEL, OTHER_CAUSES } from '../types';
-import { useCheckins, useDailyTarget, useEats, useNutrition, useNutritionDays, useReactions } from '../hooks';
+import { useCheckins, useDailyTarget, useEats, useNutrition, useNutritionDays, useReactions, useSleepTimes } from '../hooks';
 import { FoodDiary, NutritionSettingsCard, NutritionTile } from './NutritionCards';
 import { MicroSection, MicroSummary } from './MicroCards';
 import { BodySection, BodySummary } from './BodyCards';
@@ -19,7 +19,7 @@ import Topic from '../components/Topic';
 import ResultsSection, { AllergiesSection, CLASS_ICON, DoctorReportCard } from './InsightsPage';
 import LogsList from './LogsList';
 import { ChancesCard, GuidedTestsCard, TimingCard } from './AccuracyCards';
-import { AboutCard, BackupCard, HealthConnectCard, LookCard, ReminderCard } from './AppCards';
+import { AboutCard, BackupCard, HealthConnectCard, LookCard, ReminderCard, SleepCard } from './AppCards';
 import { isNative, platform } from '../lib/platform';
 import { HEALTH_CONNECT_BUILT, HEALTH_CONNECT_KEY, parseHealthConnect, type HealthConnectSettings } from '../lib/healthConnect';
 import { DEFAULT_REMINDER, parseReminder } from '../lib/reminderSchedule';
@@ -38,7 +38,7 @@ export const HOME_PAGE = 1;
 export const PAGE_OF: Record<string, number> = {
   today: 0, diary: 0, weeks: 0, logs: 0,
   results: 2, chances: 2, tests: 2, timing: 2, allergies: 2, foods: 2, report: 2,
-  backup: 3, nutrition: 3, reminder: 3, look: 3, about: 3,
+  backup: 3, nutrition: 3, reminder: 3, sleep: 3, look: 3, about: 3,
 };
 
 /** Current time, refreshed every minute so the clock and check-in move on. */
@@ -296,6 +296,7 @@ export function DataPage({ model, allergies }: { model?: ModelState; allergies?:
       <Topic id="nutrition" icon="pie" title="Calories and macros" summary={<NutritionSummary />}><NutritionSettingsCard /></Topic>
       {isNative && <Topic id="reminder" icon="bell" title="Check-in reminder" defaultOpen summary={s.reminder}><ReminderCard /></Topic>}
       {platform === 'android' && HEALTH_CONNECT_BUILT && (hc.enabled || (nutrition?.enabled && !nutrition.hideWeight)) && <Topic id="health-connect" icon="scale" title="Weight from Health Connect" summary={<HealthConnectSummary s={hc} />}><HealthConnectCard /></Topic>}
+      <Topic id="sleep" icon="clock" title="Sleep times" summary={<SleepSummary />}><SleepCard /></Topic>
       <Topic id="look" icon="eye" title="Look" defaultOpen summary={s.look}><LookCard /></Topic>
       <Topic id="about" icon="info" title="About and your data" summary={s.about}><AboutCard /></Topic>
     </div>
@@ -329,6 +330,13 @@ const LOOK_SHORT: Record<GlassMode, string> = { auto: 'Auto', on: 'Glass', off: 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+function SleepSummary() {
+  const sleep = useSleepTimes();
+  if (sleep === undefined) return null;
+  const t = (m: number) => clock(Math.floor(m / 60), m % 60);
+  return <>{sleep ? `In bed by ${t(sleep.bed)}, up at ${t(sleep.wake)}` : 'Off'}</>;
+}
+
 function resultsSummary(model?: ModelState): string {
   if (!model) return 'Working it out…';
   if (!model.ready) {
@@ -337,7 +345,9 @@ function resultsSummary(model?: ModelState): string {
       + Math.min(1, r.reactions / r.reactionsNeeded)) / 3);
     return `Still learning, ${pct}% of the way`;
   }
-  return model.suspects.length === 0 ? 'No links found yet' : `${count(model.suspects.length, 'food link')} found`;
+  const others = (model.patterns?.length ?? 0) + (model.causes?.length ?? 0);
+  if (model.suspects.length === 0) return others ? `${count(others, 'other link')} found` : 'No links found yet';
+  return `${count(model.suspects.length, 'food link')}${others ? ` and ${count(others, 'other link')}` : ''} found`;
 }
 
 function chancesSummary(model?: ModelState): string {

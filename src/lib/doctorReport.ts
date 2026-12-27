@@ -3,7 +3,12 @@
 // anywhere unless the user shares the file.
 import type { CheckIn, EatEvent, GroupCheck, ModelState, ReactionEvent, SymptomClass } from '../types';
 import { patternName } from './mealPatterns';
-import { CLASS_LABEL, CLASS_OF, symptomDef } from '../types';
+import { CLASS_LABEL, classOf, symptomDef, type OtherCause } from '../types';
+
+const CAUSE_REPORT_LABEL: Record<OtherCause, string> = {
+  poor_sleep: 'Poor sleep', alcohol: 'Alcohol', pain_reliever: 'Pain reliever taken', hard_exercise: 'Hard exercise',
+  stress: 'Stressful day', period: 'Menstrual period', new_medicine: 'New medicine or supplement', illness: 'Illness',
+};
 import { allergyName, type KnownAllergy } from './allergies';
 import { dayKey } from './inference';
 import { fmtGrams } from './format';
@@ -123,6 +128,17 @@ export function buildDoctorReport(input: ReportInput): Uint8Array<ArrayBuffer> {
       const sym = CLASS_LABEL[s.symptomClass];
       para(`${patternName(s)}: followed by ${sym} in ${s.nExposedFollowed} of ${s.nExposed} such meals, against `
         + `${s.nOtherFollowed} of ${s.nOther} other meals (permutation p = ${s.pValue.toFixed(3)}).`, { gap: 4 });
+    }
+  }
+
+  // other things marked on the check-in, linked by the all-foods model
+  if (model.causes?.length) {
+    heading('Other things linked in the logs');
+    for (const c of model.causes) {
+      const sym = CLASS_LABEL[c.symptomClass];
+      para(`${CAUSE_REPORT_LABEL[c.cause]} (marked on ${c.nDays} days): followed by ${sym} after ${c.nMealsFollowed} of ${c.nMeals} meals `
+        + `on those days, against ${c.nOtherFollowed} of ${c.nOther} on other days. Model chance it plays a part: ${pct(c.probability)}. `
+        + 'Association only; it can run either way.', { gap: 4 });
     }
   }
 
@@ -271,7 +287,7 @@ const LABEL_W = 116;
 function timelineRows(nDays: number, reactions: ReactionEvent[], now: number, model: ModelState) {
   const start = startOfDay(now) - (nDays - 1) * DAY;
   const classes = (['gi', 'skin', 'neuro', 'other'] as SymptomClass[])
-    .filter(c => reactions.some(r => r.timestamp >= start && CLASS_OF[r.symptom] === c));
+    .filter(c => reactions.some(r => r.timestamp >= start && classOf(r.symptom) === c));
   return { start, classes, suspects: rankLinks(model.suspects).slice(0, 2) };
 }
 function timelineHeight(nDays: number, reactions: ReactionEvent[], now: number, model: ModelState) {
@@ -296,7 +312,7 @@ function drawTimeline(p: PdfPage, top: number, nDays: number, now: number, eats:
     rowLine(cap(CLASS_LABEL[c]));
     const worst = new Map<number, number>();
     for (const r of reactions) {
-      if (CLASS_OF[r.symptom] !== c || r.timestamp < start) continue;
+      if (classOf(r.symptom) !== c || r.timestamp < start) continue;
       const d = dayIdx(r.timestamp);
       worst.set(d, Math.max(worst.get(d) ?? 0, r.severity));
     }
