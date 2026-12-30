@@ -72,6 +72,7 @@ import { fitBayes, BAYES } from './bayes';
 import { mealFeatures, riskSamples, chanceAfter, spread } from './predict';
 import { findThreshold } from './threshold';
 import { IMPLAUSIBLE_PRIOR, plausible, causePlausible, causeReported } from './mechanisms';
+import { isAlcoholicDrink } from './drinks';
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -456,7 +457,18 @@ function trainCore(
   const eats = markLate(toSittings(foods), sleep);
   // Days the person marked as ill (a stomach bug, a cold) are left out:
   // their symptoms and meals say nothing about food.
-  const causesOn = new Map(checkins.filter(c => c.causes?.length).map(c => [c.day, c.causes!] as const));
+  const causesOn = new Map<string, OtherCause[]>(checkins.filter(c => c.causes?.length).map(c => [c.day, c.causes!] as const));
+  // A drink with alcohol in it makes its day a day with alcohol, as if ticked
+  // on the check-in (lib/drinks.ts). Alcohol is then counted once, as the
+  // day's: not also as a food group of the drink, whose other groups (gluten
+  // in beer, histamine and sulfites in wine) are compared with meals on days
+  // like it.
+  for (const e of eatsIn) {
+    if (!isAlcoholicDrink(e)) continue;
+    const d = dayKey(e.timestamp), c = causesOn.get(d) ?? [];
+    if (!c.includes('alcohol')) causesOn.set(d, [...c, 'alcohol']);
+  }
+  const alcoholAsCause = [...causesOn.values()].some(c => c.includes('alcohol'));
   const illDay = (d: string) => !!causesOn.get(d)?.includes('illness');
   const reactions = [...reactionsIn].filter(r => !illDay(dayKey(r.timestamp))).sort((a, b) => a.timestamp - b.timestamp);
   const times = Float64Array.from(eats.map(e => e.timestamp));
@@ -504,7 +516,8 @@ function trainCore(
   // The second tier (dose >= the median dose the user has eaten) lets a
   // dose-dependent trigger (e.g. only a glass of milk, not a splash) beat
   // whatever happens to co-occur with its high-dose foods.
-  const groupNames = [...new Set(eats.flatMap(e => Object.keys(e.exposures)))].sort();
+  const groupNames = [...new Set(eats.flatMap(e => Object.keys(e.exposures)))]
+    .filter(g => !(alcoholAsCause && g === 'alcohol')).sort();
   // Totals over the hours before each meal (histamine, FODMAPs): kept beside
   // the meals' own amounts and looked up through amt().
   const loads = loadTotals(eats, isQuick);
@@ -585,7 +598,7 @@ function trainCore(
   // relievers, hard exercise): meals on such days are compared with each other.
   // Only causes the person has actually marked get a column: one never used
   // adds nothing to compare but would still be a free parameter in the model.
-  const usedCauses = new Set(checkins.flatMap(c => c.causes ?? []));
+  const usedCauses = new Set([...causesOn.values()].flat());
   const causeIdx: string[] = OTHER_CAUSES.filter(c => c !== 'illness' && usedCauses.has(c));
   const causesOf = eats.map(e => (causesOn.get(dayKey(e.timestamp)) ?? []).filter(c => causeIdx.includes(c)).map(c => causeIdx.indexOf(c)));
   const anyCauses = causesOf.some(c => c.length);
@@ -1149,7 +1162,7 @@ function trainCore(
         if (!causeReported(cause, cls)) return;
         const on = rows.filter(i => causesOf[i].includes(k)), off = rows.filter(i => !causesOf[i].includes(k));
         const nMealsFollowed = on.filter(i => followed[c][i]).length, nOtherFollowed = off.filter(i => followed[c][i]).length;
-        const nDays = new Set(checkins.filter(ci => !illDay(ci.day) && ci.causes?.includes(cause)).map(ci => ci.day)).size;
+        const nDays = [...causesOn].filter(([d, cs]) => observedDay(d) && cs.includes(cause)).length;
         if (nDays < CAUSE.minDays || nMealsFollowed < ENGINE.minSupport
           || !(nMealsFollowed / on.length > nOtherFollowed / Math.max(1, off.length))) return;
         const r = judge([causeKeys[j]]);

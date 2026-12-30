@@ -17,6 +17,7 @@ import Icon from '../components/Icon';
 import { CLASS_ICON } from './InsightsPage';
 import { QuickAdd } from './NutritionCards';
 import { FoodSearch } from './FoodSearch';
+import { DrinkLogger } from './DrinkLogger';
 
 const clampNow = (t: number) => (Number.isFinite(t) ? Math.min(t, Date.now()) : Date.now());
 const MIN = 60_000;
@@ -405,6 +406,8 @@ export function MealSheet({ onDone, onScan, nutrition }: { onDone: () => void; o
           })}
         </div>
       </>}
+
+      <DrinkLogger time={() => whenToTime(when)} onDone={onDone} />
 
       {nutrition && (
         <FoodSearch time={() => whenToTime(when)} cooked={t => cookedFor(t, cookedDays)} weightUnit={nutritionSettings?.weightUnit ?? 'kg'}

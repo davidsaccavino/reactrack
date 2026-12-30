@@ -198,7 +198,7 @@ export function personalBoost(eats: readonly EatEvent[], now = Date.now()): Map<
 // ---------- amounts ----------
 
 const NO_PLURAL = new Set(['medium', 'small', 'large', 'regular', 'jumbo', 'extra', 'oz', 'fl', 'tbsp', 'tsp', 'lb', 'g', 'ml', 'nlea', 'quantity', 'serving(s)', 'cubic']);
-const IRREGULAR: Record<string, string> = { leaf: 'leaves', loaf: 'loaves', half: 'halves', knife: 'knives', dash: 'dashes', box: 'boxes', pinch: 'pinches', sandwich: 'sandwiches', peach: 'peaches', patty: 'patties', berry: 'berries' };
+const IRREGULAR: Record<string, string> = { glass: 'glasses', leaf: 'leaves', loaf: 'loaves', half: 'halves', knife: 'knives', dash: 'dashes', box: 'boxes', pinch: 'pinches', sandwich: 'sandwiches', peach: 'peaches', patty: 'patties', berry: 'berries' };
 
 /** "cup, chopped" -> "cups, chopped" for amounts other than one. */
 export function pluralUnit(unit: string, amount: number): string {
@@ -207,8 +207,9 @@ export function pluralUnit(unit: string, amount: number): string {
   if (!m) return unit;
   const [, w, rest] = m;
   const lw = w.toLowerCase();
+  if (IRREGULAR[lw]) return IRREGULAR[lw] + rest;
   if (NO_PLURAL.has(lw) || w.length < 3 || lw.endsWith('s')) return unit;
-  const pl = IRREGULAR[lw] ?? (/(?:ch|sh|x)$/.test(lw) ? `${w}es` : /[^aeiou]y$/.test(lw) ? `${w.slice(0, -1)}ies` : `${w}s`);
+  const pl = (/(?:ch|sh|x)$/.test(lw) ? `${w}es` : /[^aeiou]y$/.test(lw) ? `${w.slice(0, -1)}ies` : `${w}s`);
   return pl + rest;
 }
 
@@ -352,6 +353,16 @@ export function upgradeFoodMeal(e: EatEvent): EatEvent {
   return { ...rest, exposures: foodExposures(e.food.groups, e.portionGrams) };
 }
 
+/** Below this much alcohol (g per 100 g, about 1.5% by volume) a food isn't counted as a drink with alcohol. */
+export const DRINK_ALCOHOL_MIN = 1.2;
+
+/** Grams of alcohol in `grams` of a food, when it's a drink with alcohol (see EatEvent.alcoholG). */
+export function alcoholIn(food: GenericFood, grams: number): { alcoholG?: number } {
+  const per100 = food.per100.alcohol;
+  if (per100 === undefined || !(per100 >= DRINK_ALCOHOL_MIN) || !(grams > 0)) return {};
+  return { alcoholG: Math.round(per100 * grams / 10) / 10 };
+}
+
 /** A meal entry for `amount` of `unit` of a food, eaten at `t`. */
 export function foodMeal(food: GenericFood, amount: number, unit: string, t: number): EatEvent {
   const grams = gramsFor(food, amount, unit);
@@ -362,13 +373,14 @@ export function foodMeal(food: GenericFood, amount: number, unit: string, t: num
     portionGrams: Math.round(grams * 10) / 10,
     exposures: foodExposures(food.groups, grams),
     nutrition: foodNutrients(food, grams), food: ref,
+    ...alcoholIn(food, grams),
   };
 }
 
 /** A recipe item for `amount` of `unit` of a food. */
 export function recipeItem(food: GenericFood, amount: number, unit: string): RecipeItem {
   const grams = gramsFor(food, amount, unit);
-  return { name: food.name, grams: Math.round(grams * 10) / 10, amount, unit, foodId: food.id, nutrition: foodNutrients(food, grams), groups: { ...food.groups }, ...(food.mv ? { mv: food.mv } : {}) };
+  return { name: food.name, grams: Math.round(grams * 10) / 10, amount, unit, foodId: food.id, nutrition: foodNutrients(food, grams), groups: { ...food.groups }, ...(food.mv ? { mv: food.mv } : {}), ...alcoholIn(food, grams) };
 }
 
 /** Totals for a whole recipe: grams, nutrients and each group's share of its mass. */
@@ -397,7 +409,9 @@ function recipeMv(items: RecipeItem[]): { mv?: number } {
 export function recipeMeal(r: Recipe & { id: number }, servings: number, t: number): EatEvent {
   const tot = recipeTotals(r.items);
   const k = servings / Math.max(1, r.servings);
+  const alcohol = r.items.reduce((a, i) => a + (i.alcoholG ?? 0), 0) * k;
   return {
+    ...(alcohol > 0 ? { alcoholG: Math.round(alcohol * 10) / 10 } : {}),
     barcode: `recipe:${r.id}`, productName: r.name, timestamp: t,
     portionGrams: Math.round(tot.grams * k * 10) / 10,
     exposures: foodExposures(tot.groups, tot.grams * k),

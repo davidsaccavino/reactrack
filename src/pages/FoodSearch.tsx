@@ -244,7 +244,7 @@ function plateMeal(it: RecipeItem, t: number): EatEvent {
   return {
     barcode: `usda:${it.foodId}`, productName: it.name, timestamp: t, portionGrams: it.grams,
     exposures: foodExposures(it.groups, it.grams),
-    nutrition: it.nutrition,
+    nutrition: it.nutrition, ...(it.alcoholG ? { alcoholG: it.alcoholG } : {}),
     food: { source: 'usda', id: it.foodId, amount: it.amount, unit: it.unit, groups: { ...it.groups }, ...roughRef(it.groups), ...(it.mv ? { mv: it.mv } : {}) },
   };
 }

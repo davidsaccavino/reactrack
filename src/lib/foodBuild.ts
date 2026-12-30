@@ -158,6 +158,7 @@ export function sugarsOf(food: FdcFood): { lactose?: number; fructose?: number; 
 // A dairy food USDA measured with less than this much lactose (g/100 g) is
 // a low-lactose one (hard cheese, butter); one with this much or more holds it.
 const LACTOSE_MIN = 1;
+const ALCOHOL_MIN = 0.5;
 
 /**
  * A single food's groups: by name, then lactose set by USDA's own lactose
@@ -171,6 +172,11 @@ export function singleFoodGroups(food: FdcFood): string[] {
     if (lactose >= LACTOSE_MIN) groups.add('lactose');
     else groups.delete('lactose');
   }
+  // alcohol by USDA's own figure where it has one: a name like "Fruit
+  // cocktail" or "Whiskey sour mix" holds none (under 0.5 g/100 g, about the
+  // US line for "non-alcoholic", 0.5% by volume)
+  const alcohol = amountOf(food, '221');
+  if (alcohol !== undefined && alcohol < ALCOHOL_MIN) groups.delete('alcohol');
   return [...groups].sort();
 }
 
