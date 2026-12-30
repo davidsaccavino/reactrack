@@ -258,7 +258,7 @@ export const groupLabel = (g: string) => LOAD_LABEL[g] ?? MEAL_LABEL[g] ?? (g ==
 export const LATE_LABEL = 'Meals within 3 hours of bed';
 
 const SEVERITY_WEIGHT: Record<1 | 2 | 3, number> = { 1: 0.6, 2: 1, 3: 1.4 };
-const CLASS_INDEX: Record<SymptomClass, number> = { gi: 0, skin: 1, neuro: 2, other: 3 };
+const CLASS_INDEX = Object.fromEntries(SYMPTOM_CLASSES.map((c, i) => [c, i])) as Record<SymptomClass, number>;
 const NC = SYMPTOM_CLASSES.length;
 
 // ---------- calendar helpers (local time) ----------

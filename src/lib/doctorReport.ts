@@ -3,7 +3,7 @@
 // anywhere unless the user shares the file.
 import type { BowelEvent, CheckIn, EatEvent, GroupCheck, ModelState, ReactionEvent, SymptomClass } from '../types';
 import { patternName } from './mealPatterns';
-import { CLASS_LABEL, classOf, symptomDef, type OtherCause } from '../types';
+import { CLASS_LABEL, classOf, isGutClass, symptomDef, type OtherCause } from '../types';
 
 const CAUSE_REPORT_LABEL: Record<OtherCause, string> = {
   poor_sleep: 'Poor sleep', alcohol: 'Alcohol', pain_reliever: 'Pain reliever taken', hard_exercise: 'Hard exercise',
@@ -193,7 +193,7 @@ export function buildDoctorReport(input: ReportInput): Uint8Array<ArrayBuffer> {
   footer(p);
   const pages = [p];
   if (page2) {
-    const after = (s: Pattern['suspect']) => s.symptomClass === 'gi' ? stoolAfter(eats, bowels, s.groups, s.minGrams) : null;
+    const after = (s: Pattern['suspect']) => isGutClass(s.symptomClass) ? stoolAfter(eats, bowels, s.groups, s.minGrams) : null;
     pages.push(...patternsPages(patterns, gut, stool, after));
   }
   return buildPdf(pages, 'Food and symptom summary');
@@ -355,7 +355,7 @@ const LABEL_W = 116;
 
 function timelineRows(nDays: number, reactions: ReactionEvent[], now: number, model: ModelState) {
   const start = startOfDay(now) - (nDays - 1) * DAY;
-  const classes = (['gi', 'skin', 'neuro', 'other'] as SymptomClass[])
+  const classes = (['gi', 'loose', 'hard', 'skin', 'neuro', 'other'] as SymptomClass[])
     .filter(c => reactions.some(r => r.timestamp >= start && classOf(r.symptom) === c));
   return { start, classes, suspects: rankLinks(model.suspects).slice(0, 2) };
 }

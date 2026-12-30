@@ -3,7 +3,7 @@
 // stools followed it. Counts only: what they mean is for a doctor to say.
 import { useBowels, useEats } from '../hooks';
 import { STOOL_FORMS, stoolAfter, stoolSummary, type StoolAfter } from '../lib/stool';
-import type { Suspect } from '../types';
+import { isGutClass, type Suspect } from '../types';
 import StoolPicture from '../components/StoolPicture';
 
 const WEEKS = 4;
@@ -74,7 +74,7 @@ export function stoolAfterText(st: StoolAfter): string[] {
 export function StoolAfterNote({ s }: { s: Suspect }) {
   const eats = useEats();
   const bowels = useBowels();
-  if (s.symptomClass !== 'gi' || !eats || !bowels?.length) return null;
+  if (!isGutClass(s.symptomClass) || !eats || !bowels?.length) return null;
   const st = stoolAfter(eats, bowels, s.groups, s.minGrams);
   const lines = st ? stoolAfterText(st) : [];
   if (!lines.length) return null;

@@ -288,11 +288,22 @@ export const symptomDef = (k: SymptomId): SymptomDef => {
 
 // Symptom classes. Each class gets its own analysis: a food that causes
 // bloating shouldn't get credit for headaches, and vice versa.
-export type SymptomClass = 'gi' | 'skin' | 'neuro' | 'other';
-export const SYMPTOM_CLASSES: SymptomClass[] = ['gi', 'skin', 'neuro', 'other'];
+// Loose and hard stools (diarrhea and constipation, logged or read from the
+// bowel log) are two kinds of their own: they point in opposite directions
+// (lactose and other fermenting carbohydrates loosen, some foods firm), and
+// constipation's long window (8 to 48 hours) would otherwise spread its credit
+// over the faster gut symptoms' meals. Newer kinds go last so stored indexes
+// of the first four keep their meaning.
+export type SymptomClass = 'gi' | 'skin' | 'neuro' | 'other' | 'loose' | 'hard';
+export const SYMPTOM_CLASSES: SymptomClass[] = ['gi', 'skin', 'neuro', 'other', 'loose', 'hard'];
+/** Kinds a symptom the person adds can be given (stool kinds are for diarrhea and constipation only). */
+export const CUSTOM_KINDS: SymptomClass[] = ['gi', 'skin', 'neuro', 'other'];
+/** The gut kinds: general gut symptoms and the two stool directions. */
+export const GUT_CLASSES: SymptomClass[] = ['gi', 'loose', 'hard'];
+export const isGutClass = (c: SymptomClass) => c === 'gi' || c === 'loose' || c === 'hard';
 export const CLASS_OF: Record<SymptomKey, SymptomClass> = {
   bloating: 'gi', gas: 'gi', stomach_pain: 'gi', nausea: 'gi', reflux: 'gi',
-  diarrhea: 'gi', constipation: 'gi',
+  diarrhea: 'loose', constipation: 'hard',
   hives: 'skin', rash: 'skin', itching: 'skin', swelling: 'skin',
   headache: 'neuro', fatigue: 'neuro',
   other: 'other',
@@ -304,6 +315,7 @@ export function classOf(k: SymptomId): SymptomClass {
 }
 export const CLASS_LABEL: Record<SymptomClass, string> = {
   gi: 'gut symptoms', skin: 'skin symptoms', neuro: 'headache or fatigue', other: 'other symptoms',
+  loose: 'loose stools or diarrhea', hard: 'hard stools or constipation',
 };
 
 // ---------- Inference output types ----------
