@@ -12,6 +12,7 @@ import { computeTarget, type Target } from './lib/target';
 import { localDay } from './lib/vizData';
 import { HEALTH_CONNECT_KEY, addSkipped, parseHealthConnect } from './lib/healthConnect';
 import { engineReactions } from './lib/stool';
+import { LOG_LEVEL_KEY, effectiveLevel, type LogLevel } from './lib/logLevel';
 import { ALLERGIES_KEY, ALLERGY_SETUP_KEY, groupName, parseAllergies, suspectedGroups, type KnownAllergy } from './lib/allergies';
 
 export function useEats() {
@@ -142,6 +143,19 @@ export function useKnownAllergies(): KnownAllergy[] | undefined {
   return useLiveQuery(async () => parseAllergies((await db.meta.get(ALLERGIES_KEY))?.value), []);
 }
 /** Whether the first-run allergy question has been answered (undefined while loading). */
+/**
+ * How much the person logs each day: the level picked, full for an install
+ * from before levels (one with logs), null for a new install that hasn't
+ * picked yet, undefined while loading.
+ */
+export function useLogLevel(): LogLevel | null | undefined {
+  return useLiveQuery(async () => {
+    const stored = (await db.meta.get(LOG_LEVEL_KEY))?.value;
+    const hasLogs = (await db.eats.count()) + (await db.reactions.count()) + (await db.checkins.count()) > 0;
+    return effectiveLevel(stored, hasLogs) ?? null;
+  }, []);
+}
+
 export function useAllergySetupDone(): boolean | undefined {
   return useLiveQuery(async () => !!(await db.meta.get(ALLERGY_SETUP_KEY)), []);
 }

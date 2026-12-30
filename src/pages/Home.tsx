@@ -4,7 +4,9 @@ import { db } from '../db';
 import type { EatEvent, ModelState, OtherCause } from '../types';
 import { isAlcoholicDrink } from '../lib/drinks';
 import { CLASS_LABEL, OTHER_CAUSES } from '../types';
-import { useCheckins, useDailyTarget, useEats, useNutrition, useNutritionDays, useReactions, useSleepTimes } from '../hooks';
+import { useCheckins, useDailyTarget, useEats, useLogLevel, useNutrition, useNutritionDays, useReactions, useSleepTimes } from '../hooks';
+import { LEVEL_INFO, levelFeatures } from '../lib/logLevel';
+import LogLevelSetup from '../components/LogLevelSetup';
 import { FoodDiary, NutritionSettingsCard, NutritionTile } from './NutritionCards';
 import { MicroSection, MicroSummary } from './MicroCards';
 import { BodySection, BodySummary } from './BodyCards';
@@ -39,7 +41,7 @@ export const HOME_PAGE = 1;
 export const PAGE_OF: Record<string, number> = {
   today: 0, diary: 0, weeks: 0, logs: 0,
   results: 2, chances: 2, tests: 2, timing: 2, allergies: 2, foods: 2, report: 2,
-  backup: 3, nutrition: 3, reminder: 3, sleep: 3, look: 3, about: 3,
+  backup: 3, logging: 3, nutrition: 3, reminder: 3, sleep: 3, look: 3, about: 3,
 };
 
 /** Current time, refreshed every minute so the clock and check-in move on. */
@@ -121,6 +123,7 @@ export function HomePage({ model, allergies, banner, onJump, onLogSymptom, onLog
 }) {
   const d = useData(model, allergies);
   const nutrition = useNutrition();
+  const level = useLogLevel();
   if (!d) return null;
   // the strongest link, in the same order as Results
   const ranked = rankLinks(model?.suspects ?? []).map(s => ({ s, r: rateRatio(s.nExposedFollowed, s.nExposed, s.nOtherFollowed, s.nOther) }));
@@ -137,7 +140,7 @@ export function HomePage({ model, allergies, banner, onJump, onLogSymptom, onLog
       {d.empty && <Welcome onScan={onScan} onLogMeal={onLogMeal} onLogSymptom={onLogSymptom} />}
       <CheckIn now={d.now} checkins={d.days} reactions={d.reactions.map(r => r.timestamp)} onLogSymptom={onLogSymptom}
         drinkDays={drinkDays(d.eats)}
-        askFood={!!nutrition?.enabled} />
+        askFood={!!nutrition?.enabled} askCauses={levelFeatures(level ?? undefined).causeChips} />
       {banner}
 
       <button className="hero card appear" onClick={() => onJump('results')}>
@@ -295,6 +298,7 @@ export function DataPage({ model, allergies }: { model?: ModelState; allergies?:
   return (
     <div className="feed">
       <Topic id="backup" icon="save" title="Backup" defaultOpen summary={s.backup}><BackupCard /></Topic>
+      <Topic id="logging" icon="history" title="How much you log" summary={<LevelSummary />}><LevelCard /></Topic>
       <Topic id="nutrition" icon="pie" title="Calories and macros" summary={<NutritionSummary />}><NutritionSettingsCard /></Topic>
       {isNative && <Topic id="reminder" icon="bell" title="Check-in reminder" defaultOpen summary={s.reminder}><ReminderCard /></Topic>}
       {platform === 'android' && HEALTH_CONNECT_BUILT && (hc.enabled || (nutrition?.enabled && !nutrition.hideWeight)) && <Topic id="health-connect" icon="scale" title="Weight from Health Connect" summary={<HealthConnectSummary s={hc} />}><HealthConnectCard /></Topic>}
@@ -331,6 +335,17 @@ const LOOK_SHORT: Record<GlassMode, string> = { auto: 'Auto', on: 'Glass', off: 
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+function LevelSummary() {
+  const level = useLogLevel();
+  return level ? <>{LEVEL_INFO[level].name}</> : null;
+}
+
+function LevelCard() {
+  const level = useLogLevel();
+  if (level === undefined) return null;
+  return <LogLevelSetup current={level ?? undefined} />;
+}
 
 function SleepSummary() {
   const sleep = useSleepTimes();
@@ -389,16 +404,16 @@ const CAUSE_LABEL: Record<OtherCause, string> = {
   new_medicine: 'New medicine or supplement', illness: 'Felt ill (cold, bug)',
 };
 
-/** End-of-day check-in. A day only counts as a day without symptoms once
- * you've said you logged everything that day; days you didn't check in
- * are left out of the analysis instead of being read as symptom-free. */
 /** Days with a logged drink that has alcohol in it (lib/drinks.ts). */
 function drinkDays(eats: readonly EatEvent[]): Set<string> {
   return new Set(eats.filter(isAlcoholicDrink).map(e => localDay(e.timestamp)));
 }
 
-function CheckIn({ now, checkins, reactions, onLogSymptom, askFood, drinkDays }: {
-  now: number; checkins: string[]; reactions: number[]; onLogSymptom: () => void; askFood?: boolean;
+/** End-of-day check-in. A day only counts as a day without symptoms once
+ * you've said you logged everything that day; days you didn't check in
+ * are left out of the analysis instead of being read as symptom-free. */
+function CheckIn({ now, checkins, reactions, onLogSymptom, askFood, askCauses = true, drinkDays }: {
+  now: number; checkins: string[]; reactions: number[]; onLogSymptom: () => void; askFood?: boolean; askCauses?: boolean;
   drinkDays: Set<string>;
 }) {
   const btn = useRef<HTMLButtonElement>(null);
@@ -439,9 +454,10 @@ function CheckIn({ now, checkins, reactions, onLogSymptom, askFood, drinkDays }:
         Only days you confirm count, so a day you skip isn't mistaken for a day without symptoms.
       </div>
       {!done && <>
-        <div className="field-label">Anything else {label === 'today' ? 'today' : 'that day'}?</div>
+        <div className="field-label">{askCauses ? `Anything else ${label === 'today' ? 'today' : 'that day'}?` : 'Were you ill?'}</div>
         <div className="chips cause-chips">
-          {OTHER_CAUSES.map(c => (
+          {/* Light asks only about illness, whose days are left out so a stomach bug isn't blamed on food */}
+          {(askCauses ? OTHER_CAUSES : ['illness'] as OtherCause[]).map(c => (
             <button key={c} className={`chip${causes.includes(c) ? ' sel' : ''}`} aria-pressed={causes.includes(c)}
               disabled={drank && c === 'alcohol'}
               onClick={() => setCauses(x => x.includes(c) ? x.filter(y => y !== c) : [...x, c])}>
@@ -449,7 +465,7 @@ function CheckIn({ now, checkins, reactions, onLogSymptom, askFood, drinkDays }:
             </button>
           ))}
         </div>
-        {drank && <div className="muted small" style={{ marginTop: -6, marginBottom: 12 }}>Had alcohol is ticked for the drink you logged.</div>}
+        {drank && askCauses && <div className="muted small" style={{ marginTop: -6, marginBottom: 12 }}>Had alcohol is ticked for the drink you logged.</div>}
         {askFood && (
           <label className="check-row" style={{ marginBottom: 12, minHeight: 44 }}>
             <input type="checkbox" checked={allFood} onChange={e => setAllFood(e.target.checked)} />
