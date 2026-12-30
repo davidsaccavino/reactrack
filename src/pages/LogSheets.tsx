@@ -18,6 +18,7 @@ import Icon from '../components/Icon';
 import { CLASS_ICON } from './InsightsPage';
 import { QuickAdd } from './NutritionCards';
 import { FoodSearch } from './FoodSearch';
+import { levelFeatures, type LogLevel } from '../lib/logLevel';
 
 const clampNow = (t: number) => (Number.isFinite(t) ? Math.min(t, Date.now()) : Date.now());
 const MIN = 60_000;
@@ -77,8 +78,11 @@ const SEVERITY: { v: 1 | 2 | 3; label: string; size: number }[] = [
 ];
 
 /** Log a symptom, or a bowel movement, in two or three taps. */
-export function SymptomSheet({ onDone, start }: { onDone: () => void; start?: 'symptom' | 'bowel' }) {
+export function SymptomSheet({ onDone, start, level }: { onDone: () => void; start?: 'symptom' | 'bowel'; level?: LogLevel }) {
+  // the bowel log is part of the Full level only
+  const bowel = levelFeatures(level).bowelLog;
   const [kind, setKind] = useState<'symptom' | 'bowel'>(start ?? 'symptom');
+  if (!bowel) return <SymptomForm onDone={onDone} />;
   return <>
     <div className="seg" role="tablist" aria-label="What to log">
       <button role="tab" aria-selected={kind === 'symptom'} className={kind === 'symptom' ? 'sel' : ''}
@@ -304,7 +308,10 @@ function LookbackBar({ window: [w0, w1] }: { window: [number, number] }) {
 }
 
 /** Log a meal you didn't scan: one tap to repeat a recent one, or a quick log. */
-export function MealSheet({ onDone, onScan, nutrition }: { onDone: () => void; onScan: () => void; nutrition?: boolean }) {
+export function MealSheet({ onDone, onScan, nutrition, level }: {
+  onDone: () => void; onScan: () => void; nutrition?: boolean; level?: LogLevel;
+}) {
+  const feats = levelFeatures(level);
   const eats = useEats();
   const allergies = useKnownAllergies();
   const nutritionSettings = useNutrition();
@@ -360,7 +367,7 @@ export function MealSheet({ onDone, onScan, nutrition }: { onDone: () => void; o
       id = await db.eats.add({
         barcode: 'quick', productName: name, timestamp: t, portionGrams: 0,
         exposures: Object.fromEntries(picked.map(g => [g, 1])), quick: true,
-        absent: listedAll ? chipGroups.filter(g => !picked.includes(g)) : undefined,
+        absent: listedAll && feats.noneOfTheOthers ? chipGroups.filter(g => !picked.includes(g)) : undefined,
         size, cookedAt: cookedFor(t, cookedDays),
       });
     } else {
@@ -386,6 +393,61 @@ export function MealSheet({ onDone, onScan, nutrition }: { onDone: () => void; o
     if (recent.length >= 12) break;
   }
 
+  // a meal you didn't scan; at Light it comes first, above scanning
+  const quickCard = (
+    <div className="card">
+      <div className="card-head">
+        <span className="card-icon meal"><Icon name="meal" size={20} /></span>
+        <h3>A meal you didn't scan</h3>
+      </div>
+      <div className="seg small">
+        <button className={place === 'home' ? 'sel' : ''} onClick={() => setPlace('home')}>Cooked at home</button>
+        <button className={place === 'out' ? 'sel' : ''} onClick={() => setPlace('out')}>Restaurant or takeout</button>
+      </div>
+      <label className="field">What was it? (optional)
+        <input value={mealNote} onChange={e => setMealNote(e.target.value)}
+          placeholder={place === 'out' ? 'e.g. takeout pad thai' : 'e.g. chicken stir-fry'} />
+      </label>
+      <div className="field-label">What was in it? Tap any you know</div>
+      <div className="chips">
+        {chipGroups.map(g => (
+          <button key={g} className={`chip${picked.includes(g) ? ' sel meal' : ''}`} onClick={() => toggle(g)}>
+            {picked.includes(g) && <Icon name="check" size={14} />}{groupName(g)}
+          </button>
+        ))}
+        {!moreChips && <button className="text" onClick={() => setMoreChips(true)}>More foods</button>}
+      </div>
+      {picked.length > 0 && <>
+        <div className="field-label">How much did you have?</div>
+        <div className="portion-pick">
+          {(['small', 'normal', 'large'] as const).map((z, i) => (
+            <button key={z} className={size === z ? 'sel' : ''} onClick={() => { haptic(); setSize(z); }}>
+              <span className="pp-plate" style={{ transform: `scale(${0.55 + 0.3 * Math.sqrt([0.5, 1, 2][i])})` }} />
+              {z === 'small' ? 'Less than usual' : z === 'normal' ? 'My usual' : 'More than usual'}
+            </button>
+          ))}
+        </div>
+      </>}
+      {picked.length > 0 && feats.noneOfTheOthers && (
+        <label className="check-row" style={{ marginBottom: 12 }}>
+          <input type="checkbox" checked={listedAll} onChange={e => setListedAll(e.target.checked)} />
+          <span>None of the other foods above were in it</span>
+        </label>
+      )}
+      <button ref={btn} className="primary" onClick={logMeal}>Log this meal</button>
+      <div className="muted small" style={{ marginTop: 8 }}>
+        {picked.length === 0
+          ? <>With nothing tapped, its ingredients are unknown: it doesn't count for or against any food, but it
+              keeps a symptom after it from being blamed only on the food you scanned.</>
+          : listedAll && feats.noneOfTheOthers
+            ? <>It counts for the foods you tapped and against the other foods shown above. How much you had
+                helps show whether more of a food brings symptoms on more often.</>
+            : <>It counts for the foods you tapped. The other foods on the list are left unknown, since a
+                {place === 'out' ? ' restaurant' : ''} meal can hide ingredients like butter or garlic.</>}
+      </div>
+    </div>
+  );
+
   return (
     <div>
       <WhenPicker label="When did you eat?" value={when} onChange={setWhen} />
@@ -409,6 +471,8 @@ export function MealSheet({ onDone, onScan, nutrition }: { onDone: () => void; o
         </div>
       </>}
 
+      {!feats.scanFirst && quickCard}
+
       {nutrition && (
         <FoodSearch time={() => whenToTime(when)} cooked={t => cookedFor(t, cookedDays)} weightUnit={nutritionSettings?.weightUnit ?? 'kg'}
           eats={eats ?? []} onDone={onDone} />
@@ -420,57 +484,7 @@ export function MealSheet({ onDone, onScan, nutrition }: { onDone: () => void; o
 
       {nutrition && <QuickAdd time={() => whenToTime(when)} onDone={onDone} />}
 
-      <div className="card">
-        <div className="card-head">
-          <span className="card-icon meal"><Icon name="meal" size={20} /></span>
-          <h3>A meal you didn't scan</h3>
-        </div>
-        <div className="seg small">
-          <button className={place === 'home' ? 'sel' : ''} onClick={() => setPlace('home')}>Cooked at home</button>
-          <button className={place === 'out' ? 'sel' : ''} onClick={() => setPlace('out')}>Restaurant or takeout</button>
-        </div>
-        <label className="field">What was it? (optional)
-          <input value={mealNote} onChange={e => setMealNote(e.target.value)}
-            placeholder={place === 'out' ? 'e.g. takeout pad thai' : 'e.g. chicken stir-fry'} />
-        </label>
-        <div className="field-label">What was in it? Tap any you know</div>
-        <div className="chips">
-          {chipGroups.map(g => (
-            <button key={g} className={`chip${picked.includes(g) ? ' sel meal' : ''}`} onClick={() => toggle(g)}>
-              {picked.includes(g) && <Icon name="check" size={14} />}{groupName(g)}
-            </button>
-          ))}
-          {!moreChips && <button className="text" onClick={() => setMoreChips(true)}>More foods</button>}
-        </div>
-        {picked.length > 0 && <>
-          <div className="field-label">How much did you have?</div>
-          <div className="portion-pick">
-            {(['small', 'normal', 'large'] as const).map((z, i) => (
-              <button key={z} className={size === z ? 'sel' : ''} onClick={() => { haptic(); setSize(z); }}>
-                <span className="pp-plate" style={{ transform: `scale(${0.55 + 0.3 * Math.sqrt([0.5, 1, 2][i])})` }} />
-                {z === 'small' ? 'Less than usual' : z === 'normal' ? 'My usual' : 'More than usual'}
-              </button>
-            ))}
-          </div>
-        </>}
-        {picked.length > 0 && (
-          <label className="check-row" style={{ marginBottom: 12 }}>
-            <input type="checkbox" checked={listedAll} onChange={e => setListedAll(e.target.checked)} />
-            <span>None of the other foods above were in it</span>
-          </label>
-        )}
-        <button ref={btn} className="primary" onClick={logMeal}>Log this meal</button>
-        <div className="muted small" style={{ marginTop: 8 }}>
-          {picked.length === 0
-            ? <>With nothing tapped, its ingredients are unknown: it doesn't count for or against any food, but it
-                keeps a symptom after it from being blamed only on the food you scanned.</>
-            : listedAll
-              ? <>It counts for the foods you tapped and against the other foods shown above. How much you had
-                  helps show whether more of a food brings symptoms on more often.</>
-              : <>It counts for the foods you tapped. The other foods on the list are left unknown, since a
-                  {place === 'out' ? ' restaurant' : ''} meal can hide ingredients like butter or garlic.</>}
-        </div>
-      </div>
+      {feats.scanFirst && quickCard}
     </div>
   );
 }

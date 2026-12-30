@@ -4,7 +4,7 @@ import { db, ensureMappingCurrent, setMeta } from './db';
 import ScanPage from './pages/ScanPage';
 import { DataPage, DaysPage, HOME_PAGE, HomePage, PAGES, PAGE_OF, ResultsPage } from './pages/Home';
 import { MealSheet, SymptomSheet } from './pages/LogSheets';
-import { useModel, useAllergySetupDone, useKnownAllergies, useCheckins, useNutrition } from './hooks';
+import { useModel, useAllergySetupDone, useKnownAllergies, useCheckins, useNutrition, useLogLevel } from './hooks';
 import { NutritionSetup } from './pages/NutritionCards';
 import { shouldAskNutrition } from './lib/nutrition';
 import Icon from './components/Icon';
@@ -12,6 +12,7 @@ import Sheet, { useSheetState } from './components/Sheet';
 import { openTopic } from './components/Topic';
 import Pager, { PageTabs } from './components/Pager';
 import AllergySetup from './components/AllergySetup';
+import LogLevelSetup from './components/LogLevelSetup';
 import { isNative } from './lib/platform';
 import { parseReminder } from './lib/reminderSchedule';
 import { checkinStreak } from './lib/vizData';
@@ -36,6 +37,7 @@ export default function App() {
   const setupDone = useAllergySetupDone();
   const allergies = useKnownAllergies();
   const nutrition = useNutrition();
+  const level = useLogLevel();
   // Any logs at all: an install from before nutrition tracking, which stays off.
   const hasLogs = useLiveQuery(async () => (await db.eats.count()) + (await db.reactions.count()) + (await db.checkins.count()) > 0, []);
   const { sheet, open, close, closing } = useSheetState<SheetKey>();
@@ -78,6 +80,19 @@ export default function App() {
         <Aurora />
         <main className="app-main" style={{ paddingTop: 'calc(16px + env(safe-area-inset-top))', paddingBottom: 0 }}>
           <AllergySetup initial={allergies} firstRun onDone={() => { /* the saved answer swaps in the home screen */ }} />
+        </main>
+      </>
+    );
+  }
+
+  // First launch on a new install only: how much to log each day. Installs
+  // from before levels have logs and stay on Full without being asked.
+  if (setupDone && level === null) {
+    return (
+      <>
+        <Aurora />
+        <main className="app-main" style={{ paddingTop: 'calc(16px + env(safe-area-inset-top))', paddingBottom: 0 }}>
+          <LogLevelSetup firstRun />
         </main>
       </>
     );
@@ -134,8 +149,8 @@ export default function App() {
       {sheet && (
         <Sheet key={sheet} title={TITLES[sheet]} onClose={close} closing={closing}>
           {sheet === 'scan' && <ScanPage model={model} allergies={allergies} />}
-          {sheet === 'symptom' && <SymptomSheet onDone={close} />}
-          {sheet === 'meal' && <MealSheet onDone={close} onScan={() => open('scan')} nutrition={!!nutrition?.enabled} />}
+          {sheet === 'symptom' && <SymptomSheet onDone={close} level={level ?? undefined} />}
+          {sheet === 'meal' && <MealSheet onDone={close} onScan={() => open('scan')} nutrition={!!nutrition?.enabled} level={level ?? undefined} />}
           {sheet === 'allergies' && allergies && <AllergySetup initial={allergies} onDone={close} />}
         </Sheet>
       )}

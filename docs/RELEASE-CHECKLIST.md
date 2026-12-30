@@ -19,6 +19,17 @@ key.
 - [ ] Fresh install opens to the first-run allergy list; add one diagnosed and
       one suspected allergy.
 - [ ] Close the app fully (swipe it away) and reopen: the list is still there.
+- [ ] After the allergy list, the "How much do you want to log each day?"
+      screen shows Light, Standard and Full with one accuracy line each, and
+      the lines fit without cutting off on a small screen.
+- [ ] Pick Light: the check-in asks only "Were you ill?", the meal sheet shows
+      the quick log above scanning, the symptom sheet has no Bowel movement
+      tab and a quick log has no "None of the other foods" box.
+- [ ] Your data, How much you log: switch to Full; the bowel tab, all check-in
+      chips and the box come back at once. Switch back to Standard: chips stay,
+      bowel tab goes.
+- [ ] Updating over an older install with logs skips the level screen and
+      everything is shown (Full).
 - [ ] About and your data shows the version number, the "not a medical device"
       line (after PR 28 is merged) and a privacy policy link that opens.
 - [ ] Nothing says "Plus", shows a price or locks a feature (the paywall stays
