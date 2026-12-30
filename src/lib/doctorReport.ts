@@ -1,7 +1,7 @@
 // A one-page summary for a doctor or allergist, built on the phone.
 // Everything in it comes from the user's own logs and list; nothing is sent
 // anywhere unless the user shares the file.
-import type { CheckIn, EatEvent, GroupCheck, ModelState, ReactionEvent, SymptomClass } from '../types';
+import type { BowelEvent, CheckIn, EatEvent, GroupCheck, ModelState, ReactionEvent, SymptomClass } from '../types';
 import { patternName } from './mealPatterns';
 import { CLASS_LABEL, classOf, symptomDef, type OtherCause } from '../types';
 
@@ -14,7 +14,8 @@ import { dayKey } from './inference';
 import { fmtGrams } from './format';
 import { fmtTimes, pct, rankLinks, rateRatio, strengthOf, STRENGTH_LABEL, wilson } from './stats';
 import { PdfPage, buildPdf, fitText, wrapText } from './pdf';
-import { NOT_IN_LOGS, gutInputs, patternsToDiscuss, type GutInputs, type Pattern } from './patterns';
+import { notInLogs, gutInputs, patternsToDiscuss, type GutInputs, type Pattern } from './patterns';
+import { STOOL_FORMS, engineReactions, stoolAfter, stoolSummary, type StoolAfter, type StoolSummary } from './stool';
 
 const HOUR = 3600_000, DAY = 24 * HOUR;
 const X0 = 48, RIGHT = 564, W = RIGHT - X0;
@@ -28,6 +29,8 @@ export interface ReportInput {
   reactions: ReactionEvent[];
   checkins: CheckIn[];
   allergies: KnownAllergy[];
+  /** Bowel movements: hard and loose ones are counted as gut symptoms, as the engine does, and summed up on page 2. */
+  bowels?: BowelEvent[];
   now?: number;
 }
 
@@ -53,7 +56,10 @@ export function buildDoctorReport(input: ReportInput): Uint8Array<ArrayBuffer> {
   const { model, allergies } = input;
   const now = input.now ?? Date.now();
   const eats = [...input.eats].sort((a, b) => a.timestamp - b.timestamp);
-  const reactions = [...input.reactions].sort((a, b) => a.timestamp - b.timestamp);
+  const bowels = input.bowels ?? [];
+  // the symptoms the engine read: logged ones plus hard and loose stools
+  const reactions = [...engineReactions(input.reactions, bowels)].sort((a, b) => a.timestamp - b.timestamp);
+  const fromStools = reactions.length - input.reactions.length;
   const p = new PdfPage();
   let y = 56;
 
@@ -84,7 +90,8 @@ export function buildDoctorReport(input: ReportInput): Uint8Array<ArrayBuffer> {
   { color: GRAY });
   const nScanned = eats.filter(e => !e.unscanned && !e.quick).length;
   para(`${eats.length} meals logged (${nScanned} scanned from the barcode, ingredients known), `
-    + `${reactions.length} symptoms, ${input.checkins.length} days the patient confirmed every symptom was logged.`);
+    + `${input.reactions.length} symptoms${fromStools ? ` (plus ${fromStools} hard or loose stools, counted as gut symptoms)` : ''}, `
+    + `${bowels.length ? `${bowels.length} bowel movements, ` : ''}${input.checkins.length} days the patient confirmed every symptom was logged.`);
 
   // ---- known allergies ----
   heading('Allergies and sensitivities the patient listed');
@@ -144,7 +151,10 @@ export function buildDoctorReport(input: ReportInput): Uint8Array<ArrayBuffer> {
 
   const patterns = patternsToDiscuss(model);
   const gut = gutInputs(reactions, now, first);
-  if (patterns.length || gut) para('Page 2: patterns worth discussing with a doctor, and questions to ask.', { color: GRAY, gap: 4 });
+  const stool = stoolSummary(bowels, now, { minStools: 3 });
+  const page2 = patterns.length > 0 || !!gut || !!stool;
+  if (page2) para(`Page 2: ${patterns.length || gut ? 'patterns worth discussing with a doctor, and questions to ask' : ''}`
+    + `${(patterns.length || gut) && stool ? '; ' : ''}${stool ? 'stool form on the 7-type scale' : ''}.`, { color: GRAY, gap: 4 });
 
   // ---- timeline ----
   const nDays = Math.max(7, Math.min(60, Math.ceil((now - first) / DAY) + 1));
@@ -182,7 +192,10 @@ export function buildDoctorReport(input: ReportInput): Uint8Array<ArrayBuffer> {
 
   footer(p);
   const pages = [p];
-  if (patterns.length || gut) pages.push(...patternsPages(patterns, gut));
+  if (page2) {
+    const after = (s: Pattern['suspect']) => s.symptomClass === 'gi' ? stoolAfter(eats, bowels, s.groups, s.minGrams) : null;
+    pages.push(...patternsPages(patterns, gut, stool, after));
+  }
   return buildPdf(pages, 'Food and symptom summary');
 }
 
@@ -196,7 +209,8 @@ function footer(p: PdfPage) {
 
 // ---------- page 2: patterns worth discussing ----------
 
-function patternsPages(patterns: Pattern[], gut: GutInputs | null): PdfPage[] {
+function patternsPages(patterns: Pattern[], gut: GutInputs | null, stool: StoolSummary | null,
+  after: (s: Pattern['suspect']) => StoolAfter | null): PdfPage[] {
   const pages: PdfPage[] = [];
   let p = new PdfPage(), y = 56;
   const newPage = () => {
@@ -222,13 +236,13 @@ function patternsPages(patterns: Pattern[], gut: GutInputs | null): PdfPage[] {
     y += 3;
   };
 
-  p.text(X0, y, 'Patterns worth discussing with your doctor', { size: 16, bold: true });
+  p.text(X0, y, patterns.length || gut ? 'Patterns worth discussing with your doctor' : 'Bowel movements', { size: 16, bold: true });
   p.text(RIGHT, y, 'ReacTrack', { size: 10, bold: true, color: TEAL, align: 'right' });
   y += 18;
-  para('ReacTrack is not a medical device and does not diagnose. Each pattern below is a food that symptoms followed more often '
+  if (patterns.length || gut) para('ReacTrack is not a medical device and does not diagnose. Each pattern below is a food that symptoms followed more often '
     + 'than chance would explain in these logs, after allowing for the other foods listed and for time of day. A pattern like this '
     + 'can have more than one explanation, and only a clinician can say what it means.', { color: GRAY, gap: 2 });
-  para('Before cutting out a whole food group, such as wheat or dairy, talk it over with the doctor.', { color: GRAY, gap: 8 });
+  if (patterns.length || gut) para('Before cutting out a whole food group, such as wheat or dairy, talk it over with the doctor.', { color: GRAY, gap: 8 });
 
   for (const pt of patterns) {
     const s = pt.suspect, sym = CLASS_LABEL[s.symptomClass];
@@ -237,6 +251,8 @@ function patternsPages(patterns: Pattern[], gut: GutInputs | null): PdfPage[] {
     para(`${cap(sym)} after ${title}`, { bold: true, size: 10.5, gap: 1 });
     y = rateChart(p, y, `With ${title}`, s.nExposedFollowed, s.nExposed, s.nOtherFollowed, s.nOther, sym);
     if (s.groups.length > 1) para('These were almost always eaten together, so the logs cannot say which one it is.', { size: 9, indent: 10, color: GRAY });
+    const st = after(s);
+    if (st) for (const line of stoolAfterLines(st)) para(line, { size: 9, indent: 10 });
     list('Worth asking the doctor about:', pt.ask);
     for (const c of pt.cautions) para(c, { size: 9, bold: true, indent: 10, color: [0.6, 0.1, 0.05] });
     y += 8;
@@ -252,7 +268,47 @@ function patternsPages(patterns: Pattern[], gut: GutInputs | null): PdfPage[] {
       + `(about ${perWeek(gut.painDays)} days a week), diarrhea on ${gut.diarrheaDays}, constipation on ${gut.constipationDays}, `
       + `bloating on ${gut.bloatingDays}.`, { gap: 3 });
     if (gut.days < 90) para(`The log covers ${gut.days} days, less than 3 months.`, { color: GRAY, gap: 3 });
-    list('Not recorded by the app, for the clinician to ask:', NOT_IN_LOGS);
+    if (stool) para('Diarrhea and constipation here include the loose (types 6 and 7) and hard (types 1 and 2) stools the patient logged.', { color: GRAY, gap: 3 });
+    list('Not recorded by the app, for the clinician to ask:', notInLogs(!!stool));
+  }
+
+  if (stool) stoolSection(stool);
+
+  function stoolSection(st: StoolSummary) {
+    need(118 + 7 * 13);
+    y += 4;
+    p.text(X0, y, 'Stool form on the 7-type scale (Bristol stool scale)', { size: 11.5, bold: true, color: TEAL });
+    y += 4; p.line(X0, y, RIGHT, y, 0.5, 0.75); y += 12;
+    const share = (k: number) => pct(st.total ? k / st.total : 0);
+    para(`${st.total} bowel movements logged over ${st.days} days (${fmtShort(st.from)} to ${fmtShort(st.to - DAY)}), `
+      + `about ${st.perDay.toFixed(1)} a day. Hard (types 1 and 2): ${st.hard} (${share(st.hard)}), on ${st.hardDays} days. `
+      + `Typical (types 3 to 5): ${st.typical} (${share(st.typical)}). Loose (types 6 and 7): ${st.loose} (${share(st.loose)}), on ${st.looseDays} days. `
+      + `Had to rush: ${st.urgent}.`, { gap: 6 });
+    // one bar per type, with the count written beside it (no shade carries meaning on its own)
+    const labW = 170, barW = 200, bx = X0 + 10 + labW, h = 8, most = Math.max(1, ...st.byType);
+    for (const f of STOOL_FORMS) {
+      const n = st.byType[f.form - 1];
+      p.text(X0 + 10, y + 7, fitText(`Type ${f.form}: ${f.label}`, 8.5, labW - 6), { size: 8.5 });
+      p.rect(bx, y, barW, h, { fill: 0.93 });
+      if (n) p.rect(bx, y, barW * n / most, h, { fill: f.hint === 'typical' ? 0.62 : TEAL });
+      p.text(bx + barW + 6, y + 7, `${n} (${share(n)}), ${f.hint}`, { size: 8, color: GRAY });
+      y += h + 5;
+    }
+    y += 6;
+    if (st.weeks.length >= 2) {
+      need(16 + 11.5 * (st.weeks.length + 1));
+      para('By week:', { size: 9, bold: true, gap: 1 });
+      const cols = [X0 + 10, X0 + 110, X0 + 180, X0 + 270, X0 + 360, X0 + 440];
+      ['Week starting', 'Logged', 'Hard (1-2)', 'Typical (3-5)', 'Loose (6-7)', 'Had to rush'].forEach((t, i) =>
+        p.text(cols[i], y, t, { size: 8.5, bold: true, color: GRAY }));
+      y += 11.5;
+      for (const w of st.weeks) {
+        [fmtShort(w.start), w.total, w.hard, w.typical, w.loose, w.urgent].forEach((v, i) => p.text(cols[i], y, String(v), { size: 8.5 }));
+        y += 11.5;
+      }
+      y += 4;
+    }
+    para('Counts as the patient logged them; days with no entry may simply not have been logged.', { size: 8.5, color: GRAY });
   }
 
   footer(p); pages.push(p);
@@ -278,6 +334,19 @@ function rateChart(p: PdfPage, top: number, label: string, k1: number, n1: numbe
   }
   p.text(bx, y + 6, `Share of meals followed by ${sym}`, { size: 7.5, color: GRAY });
   return y + 16;
+}
+
+/** Loose and hard stools after meals with a linked food, against other scanned meals. */
+export function stoolAfterLines(st: StoolAfter): string[] {
+  const out: string[] = [];
+  const line = (kind: string, types: string, r: StoolAfter['loose']) => {
+    if (!r.with.n || !(r.with.k + r.without.k)) return;
+    out.push(`${cap(kind)} stools (types ${types}) followed ${r.with.k} of ${r.with.n} meals with it (${pct(r.with.k / r.with.n)}), `
+      + `against ${r.without.k} of ${r.without.n} other meals (${pct(r.without.n ? r.without.k / r.without.n : 0)}).`);
+  };
+  line('loose', '6 and 7', st.loose);
+  line('hard', '1 and 2', st.hard);
+  return out;
 }
 
 // ---------- timeline ----------

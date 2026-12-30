@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import type { CauseLink, EatEvent, ModelState, OtherCause, Suspect, GroupCheck, ClassCounts, SymptomClass } from '../types';
 import { CLASS_LABEL } from '../types';
-import { fmtGrams, useCheckins, useEats, useNutrition, useReactions } from '../hooks';
+import { fmtGrams, useBowels, useCheckins, useEats, useNutrition, useReactions } from '../hooks';
+import { StoolAfterNote } from './StoolCards';
 import { patternName } from '../lib/mealPatterns';
 import { isNative } from '../lib/platform';
 import { buildDoctorReport } from '../lib/doctorReport';
@@ -186,6 +187,7 @@ function LinkCard({ s, nShuffles, delay }: { s: Suspect; nShuffles: number; dela
         <span><i style={{ background: 'var(--symptom)' }} />Symptoms followed</span>
         <span><i style={{ border: '1.5px solid var(--outline)' }} />No symptoms</span>
       </div>
+      <StoolAfterNote s={s} />
       {s.threshold && <ThresholdStep th={s.threshold} groups={s.groups} symptom={sym} />}
       {s.dose && <DoseBars dose={s.dose} groups={s.groups} />}
       {s.groups.length > 1 && (
@@ -411,14 +413,15 @@ export function DoctorReportCard({ model, allergies }: { model: ModelState; alle
   const eats = useEats();
   const reactions = useReactions();
   const checkins = useCheckins();
+  const bowels = useBowels();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const empty = model.nEats === 0 && model.nReactions === 0;
   const make = async () => {
-    if (!eats || !reactions || !checkins) return;
+    if (!eats || !reactions || !checkins || !bowels) return;
     setBusy(true); setMsg(null);
     try {
-      const bytes = buildDoctorReport({ model, eats, reactions, checkins, allergies });
+      const bytes = buildDoctorReport({ model, eats, reactions, checkins, allergies, bowels });
       const fileName = `reactrack-report-${new Date().toISOString().slice(0, 10)}.pdf`;
       if (isNative) {
         const { shareBinary } = await import('../lib/nativeStore');

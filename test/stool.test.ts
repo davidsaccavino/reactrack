@@ -3,8 +3,9 @@
 // from stools alone.
 // Run: npx tsx test/stool.test.ts
 import {
-  CLUSTER_HOURS, STOOL_FORMS, engineReactions, isBowelEvent, stoolCounts, stoolReactions, stoolSeverity, stoolSymptom,
+  CLUSTER_HOURS, STOOL_FORMS, engineReactions, isBowelEvent, stoolAfter, stoolCounts, stoolReactions, stoolSeverity, stoolSummary, stoolSymptom,
 } from '../src/lib/stool';
+import { notInLogs, NOT_IN_LOGS } from '../src/lib/patterns';
 import { trainModel } from '../src/lib/inference';
 import { OTHER_CAUSES, type BowelEvent, type CheckIn, type EatEvent, type ReactionEvent, type StoolForm } from '../src/types';
 import { mulberry } from './sim/simulate';
@@ -69,6 +70,42 @@ const b = (h: number, form: StoolForm, urgent?: boolean): BowelEvent => ({ times
   check('a half form fails', !isBowelEvent({ timestamp: 5, form: 4.5 }));
   check('missing time fails', !isBowelEvent({ form: 4 }));
   check('bad urgency fails', !isBowelEvent({ timestamp: 5, form: 4, urgent: 'yes' }));
+}
+
+// ---------- summaries ----------
+{
+  const now = t0 + 27 * DAY + 20 * HOUR;
+  const list = [b(1, 1), b(30, 4), b(54, 4), b(80, 6, true), b(81, 7), b(200, 5), b(400, 2), b(500, 7), b(-1000, 7)];
+  const s = stoolSummary(list, now, { maxDays: 28, weeks: 4 })!;
+  check('summary: only the last 28 days', s.total === 8, `${s.total}`);
+  check('summary: counts by type', s.byType.join(',') === '1,1,0,2,1,1,2', s.byType.join(','));
+  check('summary: hard, typical, loose and rush', s.hard === 2 && s.typical === 3 && s.loose === 3 && s.urgent === 1);
+  check('summary: two loose stools the same day count as one loose day', s.looseDays === 2 && s.hardDays === 2, `${s.looseDays} ${s.hardDays}`);
+  check('summary: four weeks, oldest first, adding up', s.weeks.length === 4 && s.weeks[0].start < s.weeks[3].start
+    && s.weeks.reduce((a, w) => a + w.total, 0) === s.total);
+  check('summary: days from the first stool logged', s.days === 28 && Math.abs(s.perDay - 8 / 28) < 1e-9, `${s.days}`);
+  check('summary: none in range gives nothing', stoolSummary([b(-1000, 4)], now, { maxDays: 28 }) === null);
+  check('summary: fewer than the minimum gives nothing', stoolSummary([b(1, 4), b(2, 4)], now, { minStools: 3 }) === null);
+  const short = stoolSummary([b(100, 4), b(120, 6)], now)!;
+  check('summary: a short log has as many weeks as it covers', short.weeks.length === 4 && short.days === 24, `${short.weeks.length} ${short.days}`);
+}
+{
+  const meal = (h: number, ex: Record<string, number>, o: Partial<EatEvent> = {}): EatEvent =>
+    ({ barcode: 'x', productName: 'm', timestamp: t0 + h * HOUR, portionGrams: 100, exposures: ex, ...o });
+  const eats = [meal(8, { milk: 20 }), meal(30, { milk: 20 }), meal(56, { gluten: 20 }), meal(80, { corn: 9 }),
+    meal(104, {}, { unscanned: true }), meal(128, { milk: 1 }, { quick: true }), meal(150, { soy: 1 }, { quick: true })];
+  const bowels = [b(12, 7), b(35, 6), b(130, 6), b(70, 1)];
+  const st = stoolAfter(eats, bowels, ['milk'])!;
+  check('after a food: loose stools inside the diarrhea window', st.loose.with.k === 3 && st.loose.with.n === 3, JSON.stringify(st.loose));
+  check('after a food: other meals counted, unknown ones left out', st.loose.without.n === 2 && st.loose.without.k === 0, JSON.stringify(st.loose));
+  check('after a food: hard stools 8 to 48 h later', st.hard.with.k === 1 && st.hard.without.k === 1, JSON.stringify(st.hard));
+  check('after a food: nothing without stools', stoolAfter(eats, [], ['milk']) === null);
+  const st2 = stoolAfter(eats, bowels, ['milk'], { milk: 10 })!;
+  check('after a food: a quick-logged meal counts as having it whatever the amount', st2.loose.with.n === 3);
+}
+{
+  check('doctor questions: stool form drops out once stools are logged', notInLogs(true).length === NOT_IN_LOGS.length - 1
+    && !notInLogs(true).some(x => /stool form/.test(x)) && notInLogs(false) === NOT_IN_LOGS);
 }
 
 // ---------- backups ----------

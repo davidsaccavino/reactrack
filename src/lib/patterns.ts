@@ -108,3 +108,7 @@ export const NOT_IN_LOGS = [
   'how long the symptoms had been going on before the log started',
   'warning signs such as weight loss, blood in the stool, or symptoms that wake the patient at night',
 ];
+/** What the clinician should ask about; stool form drops out once the patient logs bowel movements. */
+export function notInLogs(stoolsLogged: boolean): string[] {
+  return stoolsLogged ? NOT_IN_LOGS.filter((_, i) => i !== 1) : NOT_IN_LOGS;
+}

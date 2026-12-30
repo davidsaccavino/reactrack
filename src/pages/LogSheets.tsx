@@ -8,6 +8,7 @@ import { saveCustomSymptoms } from '../db';
 import { makeCustomSymptom, MAX_LABEL } from '../lib/customSymptoms';
 import { nightHours } from '../lib/inference';
 import { STOOL_FORMS } from '../lib/stool';
+import StoolPicture from '../components/StoolPicture';
 import { useEats, useKnownAllergies, useNutrition, useCustomSymptoms, useSleepTimes, fmtTime, toLocalInput, fromLocalInput, eatDetail } from '../hooks';
 import { COMMON_ALLERGIES, COMMON_SENSITIVITIES, groupName } from '../lib/allergies';
 import { exposuresForPortion } from '../lib/off';
@@ -113,12 +114,14 @@ function BowelForm({ onDone }: { onDone: () => void }) {
   return (
     <div>
       <div className="field-label">What was it like?</div>
+      <div className="muted small" style={{ marginBottom: 8 }}>The 7 types of the Bristol stool scale, from hardest to most watery.</div>
       <div className="stool-list" role="radiogroup" aria-label="Stool form">
         {STOOL_FORMS.map(f => (
           <button key={f.form} role="radio" aria-checked={form === f.form}
             className={`stool-opt ${f.hint}${form === f.form ? ' sel' : ''}`}
             onClick={() => { haptic(); setForm(f.form); }}>
             <span className="stool-n">{f.form}</span>
+            <StoolPicture form={f.form} />
             <span className="stool-label">{f.label}</span>
             <span className="stool-hint">{f.hint}</span>
           </button>

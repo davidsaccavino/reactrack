@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import type { ModelState, OtherCause } from '../types';
 import { CLASS_LABEL, OTHER_CAUSES } from '../types';
-import { useCheckins, useDailyTarget, useEats, useNutrition, useNutritionDays, useReactions, useSleepTimes } from '../hooks';
+import { useBowels, useCheckins, useDailyTarget, useEats, useNutrition, useNutritionDays, useReactions, useSleepTimes } from '../hooks';
 import { FoodDiary, NutritionSettingsCard, NutritionTile } from './NutritionCards';
 import { MicroSection, MicroSummary } from './MicroCards';
 import { BodySection, BodySummary } from './BodyCards';
@@ -18,6 +18,7 @@ import { DayClock, FoodBubbles, WeekStrip } from '../components/viz';
 import Topic from '../components/Topic';
 import ResultsSection, { AllergiesSection, CLASS_ICON, DoctorReportCard } from './InsightsPage';
 import LogsList from './LogsList';
+import { StoolSummaryCard, StoolTopicSummary } from './StoolCards';
 import { ChancesCard, GuidedTestsCard, TimingCard } from './AccuracyCards';
 import { AboutCard, BackupCard, HealthConnectCard, LookCard, ReminderCard, SleepCard } from './AppCards';
 import { isNative, platform } from '../lib/platform';
@@ -36,7 +37,7 @@ const DAY = 86400_000;
 export const PAGES = ['Your days', 'Home', 'Results', 'Your data'] as const;
 export const HOME_PAGE = 1;
 export const PAGE_OF: Record<string, number> = {
-  today: 0, diary: 0, weeks: 0, logs: 0,
+  today: 0, diary: 0, weeks: 0, stools: 0, logs: 0,
   results: 2, chances: 2, tests: 2, timing: 2, allergies: 2, foods: 2, report: 2,
   backup: 3, nutrition: 3, reminder: 3, sleep: 3, look: 3, about: 3,
 };
@@ -200,6 +201,7 @@ function Tile({ icon, tone, label, value, sub, onClick }: {
 export function DaysPage({ model, allergies }: { model?: ModelState; allergies?: KnownAllergy[] }) {
   const d = useData(model, allergies);
   const nutrition = useNutrition();
+  const bowels = useBowels();
   if (!d) return null;
   const s = summaries(d, model, allergies);
   return (
@@ -235,6 +237,11 @@ export function DaysPage({ model, allergies }: { model?: ModelState; allergies?:
           </div>
         </div>
       </Topic>
+      {!!bowels?.length && (
+        <Topic id="stools" icon="gut" title="Bowel movements" summary={<StoolTopicSummary now={d.now} />}>
+          <StoolSummaryCard now={d.now} />
+        </Topic>
+      )}
       <Topic id="logs" icon="history" title="Everything you've logged" defaultOpen summary={s.logs}>
         <LogsList />
       </Topic>
