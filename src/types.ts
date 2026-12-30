@@ -83,6 +83,11 @@ export interface EatEvent {
   // engine counts a meal cooked a day or more before as leftovers, and one
   // cooked two days or more before as histamine-rich too (lib/inference.ts).
   cookedAt?: number;
+  // Grams of alcohol (ethanol) in it, for a drink of about 1.5% alcohol or
+  // more logged from the food list or the drink logger (lib/drinks.ts). A
+  // day with an alcoholic drink counts as a day with alcohol, as if ticked on
+  // the check-in, and the engine counts alcohol once, as the day's.
+  alcoholG?: number;
   // Set by the engine on its working copy, never stored: groups whose amount
   // in this meal isn't known (see FoodRef.rough), and whether it holds a food
   // from the food list, whose additives aren't known (see ADDITIVE_GROUPS).
@@ -134,6 +139,7 @@ export interface RecipeItem {
   nutrition: MealNutrients;   // for these grams
   groups: Record<string, number>;
   mv?: number;                // mapping version of `groups` (see FoodRef.mv)
+  alcoholG?: number;          // grams of alcohol, for a drink (see EatEvent.alcoholG)
 }
 
 /** One meal's calories (kcal) and macros (grams). Macros are optional. */

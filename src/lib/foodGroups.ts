@@ -13,7 +13,7 @@ import { groupsForIngredient } from './triggers';
 
 const GLUTEN_FOODS = new RegExp(String.raw`\b(?:bread|breads|bagels?|buns?|rolls?|croissants?|muffins?|biscuits?|crackers?|pretzels?|pasta|spaghetti|macaroni|noodles?|lasagna|ravioli|tortellini|gnocchi|couscous|bulgur|pizza|cakes?|cupcakes?|cookies?|brownies?|doughnuts?|donuts?|pies?|pastry|pastries|danish|waffles?|pancakes?|crepes?|croutons?|stuffing|bread ?crumbs?|graham|pita|naan|dumplings?|wontons?|pot ?stickers?|egg rolls?|sandwich(?:es)?|cheeseburgers?|hamburgers?|hot ?dogs?|burritos?|wraps?|crust|french toast|cereal bars?|beer|ale|lager|soy sauce)\b`, 'i');
 // Made without wheat, or with "flour" meaning corn or rice.
-const NOT_GLUTEN = /gluten.?free|\b(?:chicken|turkey|breast|beef|ham|pork|veal|lamb|bologna),? rolls?\b|\b(?:rice|corn|potato|sweet potato|shirataki|glass|cellophane|bean thread|konjac) (?:noodles?|crackers?|cakes?|pasta|tortillas?)\b|\b(?:noodles?|crackers?|cakes?|pasta|tortillas?), (?:rice|corn|potato)\b|\bcorn tortillas?\b|\brice cakes?\b|\bsushi\b|\bnon.?alcoholic\b|\bginger ale\b|\broot beer\b|\bpie filling\b|\bpie, crust removed\b/i;
+const NOT_GLUTEN = /gluten.?free|\b(?:chicken|turkey|breast|beef|ham|pork|veal|lamb|bologna),? rolls?\b|\b(?:rice|corn|potato|sweet potato|shirataki|glass|cellophane|bean thread|konjac) (?:noodles?|crackers?|cakes?|pasta|tortillas?)\b|\b(?:noodles?|crackers?|cakes?|pasta|tortillas?), (?:rice|corn|potato)\b|\bcorn tortillas?\b|\brice cakes?\b|\bsushi\b|\bginger (?:ale|beer)\b|\broot beer\b|\bpie filling\b|\bpie, crust removed\b/i;
 
 const MILK_FOODS = /\b(?:cheeses?|cheesecake|yogh?urts?|ice creams?|ice milk|frozen yogh?urt|pudding|custard|kefir|milkshakes?|eggnog|latte|cappuccino|mocha|alfredo|queso|ricotta|mozzarella|parmesan|cheddar|brie|feta|gouda|provolone)\b/i;
 // "Pudding, rice" contains milk; plant-based cheeses and milks don't.
@@ -23,10 +23,35 @@ const EGG_FOODS = /\b(?:egg noodles?|custard|meringue|quiche|frittata|omelets?|o
 const NOT_EGG = /\begg.?free\b|\beggless\b|\bvegan mayonnaise\b|\begg substitute, .*egg.?free\b/i;
 
 const CAFFEINE_FOODS = /\b(?:coffee|espresso|tea|colas?|energy drinks?|matcha)\b/i;
-const NOT_CAFFEINE = /\bdecaf|\bherbal\b|\bherb tea\b|\bcaffeine.?free\b|\bchamomile\b|\brooibos\b|\bpeppermint tea\b|\bcoffee substitute\b|\btea, (?:herb|chamomile)\b/i;
+const NOT_CAFFEINE = /\bdecaf|\bherbal\b|\bherb tea\b|\bcaffeine.?free\b|\b(?:no|without) caffeine\b|\bchamomile\b|\brooibos\b|\bpeppermint tea\b|\bcoffee substitute\b|\btea, (?:herb|chamomile)\b/i;
 
-const ALCOHOL_FOODS = /\b(?:wine|beer|ale|lager|vodka|whiskey|whisky|gin|rum|tequila|brandy|liqueur|cocktail|margarita|martini|sake|cider, hard|hard cider|daiquiri|mojito|sangria|mimosa)\b/i;
-const NOT_ALCOHOL = /\bnon.?alcoholic\b|\balcohol.?free\b|\broot beer\b|\bginger ale\b|\bwine vinegar\b|\bcooking wine\b|\bginger\b(?! beer)|\brum extract\b/i;
+const ALCOHOL_FOODS = /\b(?:wine|beer|ale|lager|malt liquor|vodka|whiskey|whisky|scotch|bourbon|gin|rum|tequila|brandy|cognac|liqueur|cocktail|margarita|martini|sake|cider, hard|hard cider|daiquiri|mojito|sangria|mimosa)\b/i;
+// Not drinks with alcohol in them: alcohol-free versions, sodas, vinegar,
+// extracts, and "cocktail" or "mix" meaning a juice drink, a sauce or a
+// mixer ("Fruit cocktail", "Cocktail sauce", "Whiskey sour mix").
+const NOT_ALCOHOL = /\bnon.?alcoholic\b|\balcohol.?free\b|\broot beer\b|\bginger ale\b|\bvinegar\b|\bcooking wine\b|\bginger\b(?! beer)|\brum extract\b|\b(?:fruit|juice|shrimp|crab|seafood) cocktail\b|\bcocktail (?:sauce|mix)\b|\bsauce, cocktail\b|\b(?:sour|margarita|daiquiri|colada|bloody mary|cocktail|drink) mix\b|\bmixers?\b/i;
+// Said outright: "Alcoholic beverage, ..." (not "non-alcoholic").
+const SAYS_ALCOHOLIC = /(?<!non[\s-]?)\balcoholic\b/i;
+// Beer and its kin are brewed from barley or wheat malt, and keep the gluten,
+// alcohol-free beer included (Coeliac UK: beers, lagers, stouts and ales
+// contain gluten unless labelled gluten free). Distilling leaves it behind:
+// spirits, malt whisky included, are gluten free, as are wine and cider
+// (Coeliac UK, "Alcohol"), so none of those get gluten here.
+const BREWED_FROM_GRAIN = /\b(?:beer|ale|lager|stout|malt liquor|malt beverage|malt beer)\b/i;
+// Sulfites: wine and cider nearly always hold more than 10 ppm, the level at
+// which a label must declare them (FDA 21 CFR 101.100(a)(4); TTB 27 CFR
+// 4.32(e) for wine), and wine is the main drink source (Vally & Misso 2012,
+// Gastroenterol Hepatol Bed Bench 5:16).
+const SULFITE_DRINKS = /\b(?:wines?|champagne|prosecco|sangria|vermouth|sherry|port wine|marsala|cider, hard|hard cider|wine cooler|spritzer|mimosa)\b/i;
+// Excess fructose in drinks (Monash University, as summarised by FODMAP
+// Everyday, "Drinking alcohol on the low FODMAP diet"): rum, tested down to
+// 10 ml, and sweet dessert wines such as port or marsala. Not a mixed list
+// like "distilled, all (gin, rum, vodka, whiskey)".
+const FRUCTOSE_DRINKS = /\brum\b(?!,? (?:vodka|whiskey))|\bwine, dessert, sweet\b|\b(?:dessert|sweet|late harvest|ice) wine\b|\blate harvest\b|\bport wine\b|\bmarsala\b/i;
+// Hard cider is made from apples, a source of excess fructose and sorbitol
+// (Muir et al. 2009; Barrett & Gibson 2012); brewing yeast doesn't ferment
+// sorbitol, so it stays. From the apple, not a measured cider figure.
+const APPLE_DRINKS = /\b(?:cider, hard|hard cider)\b/i;
 
 // FODMAP subgroups by USDA name (sources in triggers.ts). Lactose: the
 // dairy foods that are sources of it, not hard cheese or butter.
@@ -34,7 +59,7 @@ const LACTOSE_FOODS = /\b(?:milks?|yogh?urts?|ice creams?|ice milk|frozen yogh?u
 const NOT_LACTOSE = /\blactose.?(?:free|reduced)|\blactaid\b|\bghee\b|\bbutter\b(?!milk)|\bcheese, (?:cheddar|parmesan|swiss|gouda|gruyere|edam|provolone|romano|blue|brie|camembert|mozzarella|monterey|colby|muenster|fontina|feta|limburger|roquefort|tilsit|caraway|gjetost|port de salut)\b|\bcream of tartar\b|\bice cream cones?\b/i;
 // Wheat, rye and barley foods are fructan sources, apart from those brewed
 // or fermented long enough to break the fructans down, and pure gluten.
-const NOT_FRUCTANS = /\b(?:beer|ale|lager|soy sauce|(?<!includes )sourdough|seitan|wheat gluten|gluten, wheat|miso)\b/i;
+const NOT_FRUCTANS = /\b(?:beer|ale|lager|stout|malt liquor|malt beverage|soy sauce|(?<!includes )sourdough|seitan|wheat gluten|gluten, wheat|miso)\b/i;
 // Edible-podded peas (snow peas) are a mannitol source.
 const MANNITOL_NAMES = /\bpeas, edible.podded\b/i;
 const SORBITOL_NAMES = /\blitchis?\b|\blongans?\b/i;
@@ -62,8 +87,13 @@ export function usdaNameGroups(name: string): string[] {
   if (NOT_CAFFEINE.test(n)) out.delete('caffeine');
   if (ALCOHOL_FOODS.test(n) && !NOT_ALCOHOL.test(n)) out.add('alcohol');
   if (NOT_ALCOHOL.test(n)) out.delete('alcohol');
-  // Beer and ale are made with barley.
-  if (out.has('alcohol') && /\b(?:beer|ale|lager)\b/.test(n) && !/gluten.?free/.test(n)) out.add('gluten');
+  if (SAYS_ALCOHOLIC.test(n) && !/\bmix\b/.test(n)) out.add('alcohol');
+  // drinks: what survives into the glass (sources above)
+  const drinkLike = out.has('alcohol') || /\b(?:beer|wine|malt beverage)\b.*\bnon.?alcoholic|\bnon.?alcoholic\b.*\b(?:beer|wine)\b/.test(n);
+  if (drinkLike && BREWED_FROM_GRAIN.test(n) && !/gluten.?free|root beer|ginger beer/.test(n)) out.add('gluten');
+  if (drinkLike && SULFITE_DRINKS.test(n) && !/vinegar/.test(n)) out.add('sulfites');
+  if (out.has('alcohol') && FRUCTOSE_DRINKS.test(n)) out.add('fructose');
+  if (out.has('alcohol') && APPLE_DRINKS.test(n)) for (const g of ['fructose', 'sorbitol', 'polyols']) out.add(g);
   // FODMAP subgroups
   if (out.has('milk') && LACTOSE_FOODS.test(n)) out.add('lactose');
   if (!out.has('milk') || NOT_LACTOSE.test(n)) out.delete('lactose');
@@ -75,7 +105,22 @@ export function usdaNameGroups(name: string): string[] {
   if (SORBITOL_NAMES.test(n)) out.add('sorbitol');
   if (out.has('sorbitol') || out.has('mannitol')) out.add('polyols');
   if (HISTAMINE_FOODS.test(n)) out.add('histamine');
+  for (const g of groupsRuledOutByName(n)) out.delete(g);
   return sorted(out);
+}
+
+/**
+ * Groups a food's name rules out even when USDA's recipe for it lists them.
+ * Hard seltzer: in the US its alcohol is usually fermented from cane sugar,
+ * and the big brands (Truly, White Claw, High Noon, US Bud Light Seltzer)
+ * are gluten free (Celiac.com, "Which alcoholic seltzers are gluten-free?",
+ * 2021, updated 2023), though USDA's survey recipe makes it partly from a
+ * malt beverage. A malt-based one would say so by name ("malt seltzer").
+ */
+export function groupsRuledOutByName(name: string): string[] {
+  const n = name.toLowerCase();
+  if (/\bhard seltzer\b/.test(n) && !/\bmalt\b/.test(n)) return ['gluten', 'fructans'];
+  return [];
 }
 
 /**

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
-import type { ModelState, OtherCause } from '../types';
+import type { EatEvent, ModelState, OtherCause } from '../types';
+import { isAlcoholicDrink } from '../lib/drinks';
 import { CLASS_LABEL, OTHER_CAUSES } from '../types';
 import { useCheckins, useDailyTarget, useEats, useLogLevel, useNutrition, useNutritionDays, useReactions, useSleepTimes } from '../hooks';
 import { LEVEL_INFO, levelFeatures } from '../lib/logLevel';
@@ -138,6 +139,7 @@ export function HomePage({ model, allergies, banner, onJump, onLogSymptom, onLog
     <div className="feed">
       {d.empty && <Welcome onScan={onScan} onLogMeal={onLogMeal} onLogSymptom={onLogSymptom} />}
       <CheckIn now={d.now} checkins={d.days} reactions={d.reactions.map(r => r.timestamp)} onLogSymptom={onLogSymptom}
+        drinkDays={drinkDays(d.eats)}
         askFood={!!nutrition?.enabled} askCauses={levelFeatures(level ?? undefined).causeChips} />
       {banner}
 
@@ -402,15 +404,21 @@ const CAUSE_LABEL: Record<OtherCause, string> = {
   new_medicine: 'New medicine or supplement', illness: 'Felt ill (cold, bug)',
 };
 
+/** Days with a logged drink that has alcohol in it (lib/drinks.ts). */
+function drinkDays(eats: readonly EatEvent[]): Set<string> {
+  return new Set(eats.filter(isAlcoholicDrink).map(e => localDay(e.timestamp)));
+}
+
 /** End-of-day check-in. A day only counts as a day without symptoms once
  * you've said you logged everything that day; days you didn't check in
  * are left out of the analysis instead of being read as symptom-free. */
-function CheckIn({ now, checkins, reactions, onLogSymptom, askFood, askCauses = true }: {
+function CheckIn({ now, checkins, reactions, onLogSymptom, askFood, askCauses = true, drinkDays }: {
   now: number; checkins: string[]; reactions: number[]; onLogSymptom: () => void; askFood?: boolean; askCauses?: boolean;
+  drinkDays: Set<string>;
 }) {
   const btn = useRef<HTMLButtonElement>(null);
   const [doneDay, setDoneDay] = useState<string | null>(null);
-  const [causes, setCauses] = useState<OtherCause[]>([]);
+  const [picked, setCauses] = useState<OtherCause[]>([]);
   const [allFood, setAllFood] = useState(false);
   const today = localDay(now);
   const yesterday = localDay(now - DAY);
@@ -423,6 +431,9 @@ function CheckIn({ now, checkins, reactions, onLogSymptom, askFood, askCauses = 
   const label = day === today ? 'today' : 'yesterday';
   const nOnDay = reactions.filter(t => localDay(t) === day).length;
   const done = doneDay === day;
+  // a logged drink with alcohol already makes the day a day with alcohol
+  const drank = drinkDays.has(day);
+  const causes: OtherCause[] = drank && !picked.includes('alcohol') ? [...picked, 'alcohol'] : picked;
   const confirm = async () => {
     const undo = await checkInDay(day, causes, askFood && allFood ? true : undefined);
     setCauses([]);
@@ -448,11 +459,13 @@ function CheckIn({ now, checkins, reactions, onLogSymptom, askFood, askCauses = 
           {/* Light asks only about illness, whose days are left out so a stomach bug isn't blamed on food */}
           {(askCauses ? OTHER_CAUSES : ['illness'] as OtherCause[]).map(c => (
             <button key={c} className={`chip${causes.includes(c) ? ' sel' : ''}`} aria-pressed={causes.includes(c)}
+              disabled={drank && c === 'alcohol'}
               onClick={() => setCauses(x => x.includes(c) ? x.filter(y => y !== c) : [...x, c])}>
               {causes.includes(c) && <Icon name="check" size={14} />}{CAUSE_LABEL[c]}
             </button>
           ))}
         </div>
+        {drank && askCauses && <div className="muted small" style={{ marginTop: -6, marginBottom: 12 }}>Had alcohol is ticked for the drink you logged.</div>}
         {askFood && (
           <label className="check-row" style={{ marginBottom: 12, minHeight: 44 }}>
             <input type="checkbox" checked={allFood} onChange={e => setAllFood(e.target.checked)} />

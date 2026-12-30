@@ -20,7 +20,7 @@ const g = (key: string, label: string, patterns: (RegExp | string)[], allergenTa
 
 // Bump when the mapping changes: stored products and meals are re-mapped on
 // the next app start (see db.ts).
-export const MAPPING_VERSION = 6;
+export const MAPPING_VERSION = 7;
 
 const PLANT_MILK_SOURCES = 'coconut|almond|oat|soy|soya|rice|cashew|hemp|pea|macadamia|hazelnut|flax|walnut|pistachio|quinoa|nut|plant';
 const NUT_SEED_BUTTERS = 'peanut|cocoa|cacao|shea|nut|almond|cashew|seed|sunflower|apple|soy|soya|sesame|coconut|mango|illipe|kokum|sal|pumpkin|hazelnut|pistachio|macadamia|pecan|walnut';
@@ -33,6 +33,7 @@ const LOW_LACTOSE = String.raw`(?:cheddar|parmesan|parmigiano|pecorino|romano|sw
 const NOT_IN_LOW_LACTOSE = String.raw`(?<!(?:${LOW_LACTOSE})[^()]*\([^)]*)`;
 // Fermented sauces made with wheat (soy sauce, miso) keep the gluten but
 // little of the fructan.
+const NOT_WHISKY = String.raw`(?![\s-]+(?:barley[\s-]+)?(?:(?:scotch|irish|single|blended)[\s-]+)*whisk)`;
 const NOT_IN_FERMENTED = String.raw`(?<!(?:soy sauce|shoyu|tamari|miso)[^()]*\([^)]*)`;
 
 // Fruit and vegetables that are sources of sorbitol or mannitol (Barrett &
@@ -57,7 +58,9 @@ export const TRIGGER_GROUPS: TriggerGroup[] = [
     'lactose', 'casein', 'whey', 'ghee', '(?<!non.?)dairy(?!.?free)',
   ], ['en:milk']),
   g('gluten', 'Gluten (wheat/barley/rye)', [
-    'wheat', 'gluten(?!.?free)', 'barley', 'rye\\b', 'spelt', 'kamut', 'semolina', 'malt\\b', 'malted',
+    'wheat', 'gluten(?!.?free)', 'barley', 'rye\\b', 'spelt', 'kamut', 'semolina',
+    // distilling leaves the gluten behind: malt whisky is gluten free (Coeliac UK, "Alcohol")
+    `malt\\b${NOT_WHISKY}`, `malted${NOT_WHISKY}`,
     'farina', 'durum', 'triticale', 'seitan',
     // In US labeling plain "flour" (enriched, bleached, self-rising...) means wheat flour (21 CFR 137.105).
     `(?<!(?:${NON_WHEAT_FLOURS})\\s)flour\\b`,
