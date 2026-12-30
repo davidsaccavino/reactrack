@@ -47,7 +47,7 @@ FODMAP sugars: name rules against USDA figures (single foods that have them)
     untagged: Grape juice, canned or bottled, unsweetened, with added ascorbic acid and calcium (7.36 fructose, 6.81 glucose)
     untagged: Fruit juice smoothie, ODWALLA, ORIGINAL SUPERFOOD (4.29 fructose, 2.25 glucose)
 Foods per trigger group:
-  fructans 3398, gluten 3035, milk 2762, corn 1802, soy 1696, seed_oils 1694, lactose 1657, histamine 1354, egg 940, polyols 861, gos_legumes 800, onion 692, tomato 501, fish 500, cocoa 496, sorbitol 485, fructose 390, mannitol 389, citrus 342, shellfish 282, tree_nut 263, caffeine 246, oats 235, celery 192, peanut 181, garlic 180, alcohol 161, capsaicin 106, coconut 93, artificial_sweeteners 67, yeast 66, sulfites 63, mustard 58, sesame 55, propionates 16, msg 4, phosphates 4, gums 3, emulsifiers 2
+  fructans 3398, gluten 3034, milk 2762, corn 1802, soy 1696, seed_oils 1694, lactose 1657, histamine 1354, egg 940, polyols 861, gos_legumes 800, onion 692, tomato 501, fish 500, cocoa 496, sorbitol 485, fructose 390, mannitol 389, citrus 342, shellfish 282, tree_nut 263, caffeine 246, oats 235, celery 192, peanut 181, garlic 180, alcohol 161, capsaicin 106, coconut 93, artificial_sweeteners 67, yeast 66, sulfites 63, mustard 58, sesame 55, propionates 16, msg 4, phosphates 4, gums 3, emulsifiers 2
 Wrote /home/runner/work/reactrack/reactrack/public/foods/usda-micros-v1.json
   13649 foods, 1.88 MB raw, 0.56 MB gzipped
 Vitamins and minerals: foods with a USDA value / estimated from ingredients / from a similar food / missing
