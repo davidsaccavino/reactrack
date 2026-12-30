@@ -6,7 +6,7 @@
 // medical device (US FDA general wellness guidance). The doctor decides what a
 // pattern means and which tests, if any, fit.
 import type { ModelState, ReactionEvent, Suspect, SymptomClass } from '../types';
-import { classOf } from '../types';
+import { classOf, isGutClass } from '../types';
 import { dayKey } from './inference';
 
 export interface Pattern {
@@ -90,7 +90,7 @@ export function gutInputs(reactions: ReactionEvent[], now: number, firstLog: num
   const days = Math.max(1, Math.round((now - start) / DAY));
   const set = (pred: (r: ReactionEvent) => boolean) =>
     new Set(reactions.filter(r => r.timestamp >= start && r.timestamp <= now && pred(r)).map(r => dayKey(r.timestamp))).size;
-  const gutDays = set(r => classOf(r.symptom) === 'gi');
+  const gutDays = set(r => isGutClass(classOf(r.symptom)));
   // recurring: on at least 6 days, and on average once a fortnight or more
   if (gutDays < 6 || gutDays / days < 1 / 14) return null;
   return {
@@ -108,3 +108,7 @@ export const NOT_IN_LOGS = [
   'how long the symptoms had been going on before the log started',
   'warning signs such as weight loss, blood in the stool, or symptoms that wake the patient at night',
 ];
+/** What the clinician should ask about; stool form drops out once the patient logs bowel movements. */
+export function notInLogs(stoolsLogged: boolean): string[] {
+  return stoolsLogged ? NOT_IN_LOGS.filter((_, i) => i !== 1) : NOT_IN_LOGS;
+}

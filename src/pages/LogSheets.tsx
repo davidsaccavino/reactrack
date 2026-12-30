@@ -1,13 +1,14 @@
 import { useRef, useState } from 'react';
 import { db, noteUserWrite } from '../db';
 import {
-  CLASS_LABEL, ONSET_ORDER, ONSET_PRESETS, SYMPTOMS, SYMPTOM_CLASSES, classOf, symptomDef,
+  CLASS_LABEL, CUSTOM_KINDS, ONSET_ORDER, ONSET_PRESETS, SYMPTOMS, classOf, symptomDef,
   type OnsetPreset, type SymptomClass, type SymptomId, type PortionSize, type StoolForm,
 } from '../types';
 import { saveCustomSymptoms } from '../db';
 import { makeCustomSymptom, MAX_LABEL } from '../lib/customSymptoms';
 import { nightHours } from '../lib/inference';
 import { STOOL_FORMS } from '../lib/stool';
+import StoolPicture from '../components/StoolPicture';
 import { useEats, useKnownAllergies, useNutrition, useCustomSymptoms, useSleepTimes, fmtTime, toLocalInput, fromLocalInput, eatDetail } from '../hooks';
 import { COMMON_ALLERGIES, COMMON_SENSITIVITIES, groupName } from '../lib/allergies';
 import { exposuresForPortion } from '../lib/off';
@@ -117,12 +118,14 @@ function BowelForm({ onDone }: { onDone: () => void }) {
   return (
     <div>
       <div className="field-label">What was it like?</div>
+      <div className="muted small" style={{ marginBottom: 8 }}>The 7 types of the Bristol stool scale, from hardest to most watery.</div>
       <div className="stool-list" role="radiogroup" aria-label="Stool form">
         {STOOL_FORMS.map(f => (
           <button key={f.form} role="radio" aria-checked={form === f.form}
             className={`stool-opt ${f.hint}${form === f.form ? ' sel' : ''}`}
             onClick={() => { haptic(); setForm(f.form); }}>
             <span className="stool-n">{f.form}</span>
+            <StoolPicture form={f.form} />
             <span className="stool-label">{f.label}</span>
             <span className="stool-hint">{f.hint}</span>
           </button>
@@ -230,7 +233,7 @@ function SymptomForm({ onDone }: { onDone: () => void }) {
   );
 }
 
-const KIND_WORD: Record<SymptomClass, string> = { gi: 'Gut', skin: 'Skin', neuro: 'Head or energy', other: 'Something else' };
+const KIND_WORD: Record<SymptomClass, string> = { gi: 'Gut', skin: 'Skin', neuro: 'Head or energy', other: 'Something else', hard: 'Hard stools' };
 
 /** A symptom of the person's own: its name, the kind it is compared with, and how soon it starts. */
 function AddSymptom({ existing, onAdded, onCancel }: {
@@ -261,7 +264,7 @@ function AddSymptom({ existing, onAdded, onCancel }: {
       {taken && <div className="muted small" style={{ marginTop: -8, marginBottom: 10 }}>That's already on the list.</div>}
       <div className="field-label">What kind of symptom is it?</div>
       <div className="chips">
-        {SYMPTOM_CLASSES.map(k => (
+        {CUSTOM_KINDS.map(k => (
           <button key={k} className={`chip${kind === k ? ' sel' : ''}`} aria-pressed={kind === k} onClick={() => { haptic(); setKind(k); }}>{KIND_WORD[k]}</button>
         ))}
       </div>

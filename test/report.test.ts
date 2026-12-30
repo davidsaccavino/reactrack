@@ -10,7 +10,9 @@ import { parseIngredientText } from '../src/lib/off';
 import { gutInputs, patternsToDiscuss } from '../src/lib/patterns';
 import { groupName } from '../src/lib/allergies';
 import { GROUP_LABEL } from '../src/lib/triggers';
-import type { ModelState, ReactionEvent, Suspect, SymptomClass } from '../src/types';
+import type { BowelEvent, ModelState, ReactionEvent, Suspect, SymptomClass } from '../src/types';
+import { engineReactions } from '../src/lib/stool';
+import { mulberry } from './sim/simulate';
 
 process.env.TZ = 'UTC';
 
@@ -20,6 +22,8 @@ const check = (name: string, cond: boolean, detail = '') => {
   if (!cond) failures++;
 };
 const latin1 = (b: Uint8Array) => Array.from(b, c => String.fromCharCode(c)).join('');
+/** The words drawn on the pages, in order, joined by spaces (lines run together, escapes undone). */
+const pageText = (b: Uint8Array) => [...latin1(b).matchAll(/\(((?:\\.|[^\\)])*)\) Tj/g)].map(m => m[1].replace(/\\(.)/g, '$1')).join(' ');
 // Names of diseases, conditions, diagnostic tests or criteria the app must not show
 // (FDA general wellness: naming them would move the app toward a medical device).
 const CONDITION_WORDS = /celiac|coeliac|\brome\b|\bibs\b|irritable bowel|intoleran|malabsorption|syndrome|disease|disorder|migraine|\bige\b|\bttg\b|breath test|skin prick|consistent with/i;
@@ -129,6 +133,40 @@ function pdfOk(bytes: Uint8Array): string | null {
   check('gut inputs: counts pain days and diarrhea days', !!g && g.painDays === 40 && g.diarrheaDays === 10 && g.days === 80, JSON.stringify(g));
   check('gut inputs: rare gut symptoms give no section', gutInputs([r(3, 'gas'), r(40, 'bloating')], t0 + 80 * day, t0) === null);
   check('gut inputs: only the last 3 months', gutInputs(often, t0 + 400 * day, t0) === null);
+}
+{
+  // stool form: page 2 sums up the 7 types, and loose stools after the linked food
+  const { eats, reactions, checkins } = simulate(7919, { ...BASE, trigger: 'milk', days: 60 });
+  const rnd = mulberry(3);
+  const bowels: BowelEvent[] = [];
+  const DAYMS = 86_400_000;
+  for (let d = 0; d < 60; d++) bowels.push({ timestamp: eats[0].timestamp + d * DAYMS + 6 * 3_600_000, form: rnd() < 0.15 ? 2 : 4 });
+  for (const e of eats) if ((e.exposures.milk ?? 0) > 0 && rnd() < 0.6) bowels.push({ timestamp: e.timestamp + (2 + rnd() * 6) * 3_600_000, form: rnd() < 0.5 ? 6 : 7, urgent: rnd() < 0.3 });
+  const model = trainModel(eats, engineReactions(reactions, bowels), checkins);
+  const now = eats[eats.length - 1].timestamp;
+  const bytes = buildDoctorReport({ model, eats, reactions, checkins, allergies: [], bowels, now });
+  const txt = pageText(bytes);
+  check('report with stools is a valid PDF', pdfOk(bytes) === null, pdfOk(bytes) ?? '');
+  check('page 1 counts bowel movements and the stools read as symptoms', /bowel movements, /.test(txt) && /hard or loose stools, counted as gut symptoms/.test(txt));
+  check('page 2 has the 7-type summary', /Stool form on the 7-type scale/.test(txt) && /Type 1: Separate hard lumps/.test(txt) && /Type 7: Watery/.test(txt));
+  check('...with a week-by-week table', /Week starting/.test(txt) && /Had to rush/.test(txt));
+  check('the milk link says how often loose stools followed it', /Loose stools \(types 6 and 7\) followed \d+ of \d+ meals with it/.test(txt),
+    model.suspects.map(x => `${x.labels.join('+')}/${x.symptomClass}`).join(', '));
+  check('stool form is no longer listed as missing from the log', !/stool form \(for example/.test(txt));
+  check('stool report names no condition or test', !CONDITION_WORDS.test(txt), (CONDITION_WORDS.exec(txt) ?? [''])[0]);
+  check('stool report never states a diagnosis', !/(you have|diagnosed with|likely has|probable)/i.test(txt));
+  const plain = pageText(buildDoctorReport({ model, eats, reactions, checkins, allergies: [], now }));
+  check('without stools passed: no stool section', !/7-type scale/.test(plain));
+}
+{
+  // only bowel movements, no link and no recurring gut symptoms: page 2 is the stool summary alone
+  const empty = trainModel([], [], []);
+  const t = Date.UTC(2026, 5, 1, 8);
+  const bowels: BowelEvent[] = [0, 1, 2, 3].map(d => ({ timestamp: t + d * 86_400_000, form: 4 }));
+  const bytes = buildDoctorReport({ model: empty, eats: [], reactions: [], checkins: [], allergies: [], bowels, now: t + 4 * 86_400_000 });
+  const txt = pageText(bytes);
+  check('stools only: valid two-page PDF', pdfOk(bytes) === null && (latin1(bytes).match(/\/Type \/Page\b/g) ?? []).length === 2);
+  check('stools only: page 2 is titled for bowel movements, no patterns heading', /Bowel movements ReacTrack/.test(txt) && !/Patterns worth discussing with your doctor/.test(txt));
 }
 {
   const w = textWidth('Hello', 10, false);

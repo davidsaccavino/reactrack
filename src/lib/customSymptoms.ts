@@ -7,7 +7,7 @@
 // with that onset window, exactly like a built-in one.
 
 import {
-  ONSET_PRESETS, SYMPTOMS, SYMPTOM_CLASSES,
+  ONSET_PRESETS, SYMPTOMS, CUSTOM_KINDS,
   type CustomSymptom, type CustomSymptomKey, type OnsetPreset, type SleepTimes, type SymptomClass,
 } from '../types';
 
@@ -20,7 +20,7 @@ const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object
 export function isCustomSymptom(x: unknown): x is CustomSymptom {
   return isObj(x) && typeof x.key === 'string' && /^custom:[a-z0-9-]{1,48}$/.test(x.key)
     && typeof x.label === 'string' && x.label.trim().length > 0 && x.label.length <= MAX_LABEL * 2
-    && SYMPTOM_CLASSES.includes(x.kind as SymptomClass)
+    && CUSTOM_KINDS.includes(x.kind as SymptomClass)
     && typeof x.onset === 'string' && x.onset in ONSET_PRESETS
     && (x.hidden === undefined || typeof x.hidden === 'boolean')
     && typeof x.createdAt === 'number' && Number.isFinite(x.createdAt);

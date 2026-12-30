@@ -288,8 +288,16 @@ export const symptomDef = (k: SymptomId): SymptomDef => {
 
 // Symptom classes. Each class gets its own analysis: a food that causes
 // bloating shouldn't get credit for headaches, and vice versa.
-export type SymptomClass = 'gi' | 'skin' | 'neuro' | 'other';
-export const SYMPTOM_CLASSES: SymptomClass[] = ['gi', 'skin', 'neuro', 'other'];
+// 'hard' is a second look at hard stools and constipation alone (see
+// inference.ts HARD): they stay in gut symptoms, and are also tested on their
+// own, because pooled with loose stools and bloating a food that firms stools
+// a day or so later is drowned out. It goes last so stored indexes of the
+// first four keep their meaning.
+export type SymptomClass = 'gi' | 'skin' | 'neuro' | 'other' | 'hard';
+export const SYMPTOM_CLASSES: SymptomClass[] = ['gi', 'skin', 'neuro', 'other', 'hard'];
+/** Kinds a symptom the person adds can be given. */
+export const CUSTOM_KINDS: SymptomClass[] = ['gi', 'skin', 'neuro', 'other'];
+export const isGutClass = (c: SymptomClass) => c === 'gi' || c === 'hard';
 export const CLASS_OF: Record<SymptomKey, SymptomClass> = {
   bloating: 'gi', gas: 'gi', stomach_pain: 'gi', nausea: 'gi', reflux: 'gi',
   diarrhea: 'gi', constipation: 'gi',
@@ -304,6 +312,7 @@ export function classOf(k: SymptomId): SymptomClass {
 }
 export const CLASS_LABEL: Record<SymptomClass, string> = {
   gi: 'gut symptoms', skin: 'skin symptoms', neuro: 'headache or fatigue', other: 'other symptoms',
+  hard: 'hard stools or constipation',
 };
 
 // ---------- Inference output types ----------

@@ -14,7 +14,7 @@ import { planGuidedTests, testProgress, type GuidedTest } from '../lib/guided';
 import { useEats, useReactions } from '../hooks';
 import Icon, { type IconName } from '../components/Icon';
 
-const CLASS_ICON: Record<SymptomClass, IconName> = { gi: 'gut', skin: 'skin', neuro: 'head', other: 'dots' };
+const CLASS_ICON: Record<SymptomClass, IconName> = { gi: 'gut', skin: 'skin', neuro: 'head', other: 'dots', hard: 'gut' };
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
