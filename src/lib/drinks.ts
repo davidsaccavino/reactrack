@@ -44,6 +44,7 @@ export const DRINKS: DrinkDef[] = [
   { key: 'sparkling', label: 'Sparkling wine', kind: 'wine', ids: ['2710687'], names: ['Wine, sparkling'], ...WINE },
   { key: 'dessert_wine', label: 'Dessert wine', kind: 'wine', ids: ['173176', '2710692'], names: ['Wine, dessert, sweet'], unit: 'glass (3.5 fl oz)', flOz: 3.5 },
   { key: 'cider', label: 'Hard cider', kind: 'cider', ids: ['2710621', '174146'], names: ['Hard cider'], ...BEER },
+  // no gluten: the name rules it out over USDA's malt-beverage recipe (foodGroups.ts groupsRuledOutByName)
   { key: 'seltzer', label: 'Hard seltzer', kind: 'seltzer', ids: ['2710622'], names: ['Hard seltzer'], ...BEER },
   { key: 'vodka', label: 'Vodka', kind: 'spirit', ids: ['174818', '2710704'], names: ['Vodka'], ...SHOT },
   { key: 'gin', label: 'Gin', kind: 'spirit', ids: ['2710702', '174815'], names: ['Gin'], ...SHOT },
