@@ -6,7 +6,7 @@
 // domain): Foundation Foods, SR Legacy and FNDDS survey foods, as JSON.
 
 import { MAPPING_VERSION } from './triggers';
-import { usdaNameGroups, groupFractions, wholeFood, type DishPart } from './foodGroups';
+import { usdaNameGroups, groupFractions, groupsRuledOutByName, wholeFood, type DishPart } from './foodGroups';
 import { FOOD_NUTRIENTS, type FoodFile, type FoodNutrient, type RawFood } from './foods';
 
 // ---------- the parts of FDC's JSON this reads ----------
@@ -248,6 +248,9 @@ export function buildFoodFile(datasets: FdcDataset[], built: string): { file: Fo
         // some weights missing: every group present, shares unknown (counted as the whole dish)
         res = wholeFood([...new Set([...parts.flatMap(p => (Array.isArray(p.groups) ? p.groups : Object.keys(p.groups))), ...usdaNameGroups(f.description)])]);
       }
+      // groups a dish's own name rules out, whatever USDA's recipe lists
+      const drop = groupsRuledOutByName(f.description);
+      if (drop.length) res = Object.fromEntries(Object.entries(res).filter(([g]) => !drop.includes(g)));
     }
     memo.set(f.fdcId, res);
     return res;

@@ -11,7 +11,7 @@
 // drinks that do nothing: false food links 3% -> 4%, false other causes
 // 2% -> 3% (alcohol 0% -> 1%), since alcohol is now judged on every drink
 // day, as it already was for anyone who ticked it.
-import { usdaNameGroups } from '../src/lib/foodGroups';
+import { usdaNameGroups, groupsRuledOutByName } from '../src/lib/foodGroups';
 import { singleFoodGroups, type FdcFood } from '../src/lib/foodBuild';
 import { groupsForIngredient } from '../src/lib/triggers';
 import { readFileSync } from 'node:fs';
@@ -63,6 +63,8 @@ check('red wine vinegar: no sulfites from the drink rule', lacks('Vinegar, red w
 check('cocktails keep alcohol', has('Alcoholic beverage, whiskey sour', 'alcohol') && has('Alcoholic beverage, daiquiri, canned', 'alcohol'));
 check('cola without caffeine: no caffeine', lacks('Beverages, carbonated, cola, without caffeine', 'caffeine')
   && has('Beverages, carbonated, cola, regular', 'caffeine'));
+check('hard seltzer: ruled out of gluten by name, malt seltzer not', groupsRuledOutByName('Hard seltzer').includes('gluten')
+  && !groupsRuledOutByName('Hard seltzer, malt').length && lacks('Hard seltzer', 'gluten'));
 check('root beer and ginger beer: no gluten', lacks('Beverages, carbonated, root beer', 'gluten') && lacks('Ginger beer', 'gluten'));
 
 // USDA's alcohol figure decides where it has one
@@ -110,6 +112,7 @@ check('its mixer: its own entry, no alcohol', !isAlcoholicDrink(mixer) && Object
     cider: { has: ['alcohol', 'fructose', 'sorbitol', 'sulfites'], lacks: ['gluten'] },
     rum: { has: ['alcohol', 'fructose'], lacks: ['gluten'] },
     whiskey: { has: ['alcohol'], lacks: ['gluten', 'fructose'] },
+    seltzer: { has: ['alcohol'], lacks: ['gluten'] },
     vodka: { has: ['alcohol'], lacks: ['gluten', 'fructose'] },
     cranberry: { has: [], lacks: ['alcohol'] },
     tonic: { has: [], lacks: ['alcohol', 'caffeine'] },

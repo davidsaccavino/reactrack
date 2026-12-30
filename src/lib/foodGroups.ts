@@ -105,7 +105,22 @@ export function usdaNameGroups(name: string): string[] {
   if (SORBITOL_NAMES.test(n)) out.add('sorbitol');
   if (out.has('sorbitol') || out.has('mannitol')) out.add('polyols');
   if (HISTAMINE_FOODS.test(n)) out.add('histamine');
+  for (const g of groupsRuledOutByName(n)) out.delete(g);
   return sorted(out);
+}
+
+/**
+ * Groups a food's name rules out even when USDA's recipe for it lists them.
+ * Hard seltzer: in the US its alcohol is usually fermented from cane sugar,
+ * and the big brands (Truly, White Claw, High Noon, US Bud Light Seltzer)
+ * are gluten free (Celiac.com, "Which alcoholic seltzers are gluten-free?",
+ * 2021, updated 2023), though USDA's survey recipe makes it partly from a
+ * malt beverage. A malt-based one would say so by name ("malt seltzer").
+ */
+export function groupsRuledOutByName(name: string): string[] {
+  const n = name.toLowerCase();
+  if (/\bhard seltzer\b/.test(n) && !/\bmalt\b/.test(n)) return ['gluten', 'fructans'];
+  return [];
 }
 
 /**
