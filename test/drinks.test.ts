@@ -14,7 +14,8 @@
 import { usdaNameGroups } from '../src/lib/foodGroups';
 import { singleFoodGroups, type FdcFood } from '../src/lib/foodBuild';
 import { groupsForIngredient } from '../src/lib/triggers';
-import { amountText, type GenericFood } from '../src/lib/foods';
+import { readFileSync } from 'node:fs';
+import { amountText, decodeFoods, FOODS_FILE, type GenericFood } from '../src/lib/foods';
 import { DRINKS, MIXERS, drinkFood, drinkMeal, isAlcoholicDrink, pourGrams } from '../src/lib/drinks';
 import { trainModel } from '../src/lib/inference';
 import { BEYOND_BASE, SLEEP_2300_0700, simulateBeyond, type BeyondScenario } from './sim/beyond';
@@ -94,6 +95,33 @@ check('alcohol-free beer: not a drink with alcohol, still gluten', !isAlcoholicD
 const shot = drinkMeal(vodka, def('vodka'), 1, 0), mixer = drinkMeal(tonic, def('tonic'), 1, 0, 'Tonic (mixer)');
 check('a shot of vodka: 42 g, a drink with alcohol', shot.portionGrams === 42 && isAlcoholicDrink(shot), String(shot.alcoholG));
 check('its mixer: its own entry, no alcohol', !isAlcoholicDrink(mixer) && Object.keys(mixer.exposures).length === 0 && mixer.productName === 'Tonic (mixer)');
+
+// ---------- the bundled food file ----------
+{
+  const bundled = decodeFoods(JSON.parse(readFileSync(new URL(`../public/${FOODS_FILE}`, import.meta.url), 'utf8')));
+  const missing = [...DRINKS, ...MIXERS].filter(d => !drinkFood(bundled, d)).map(d => d.key);
+  check('every drink and mixer is in the bundled file', missing.length === 0, missing.join(', '));
+  const tags = (k: string) => Object.keys(drinkFood(bundled, def(k))?.groups ?? {});
+  const want: Record<string, { has: string[]; lacks: string[] }> = {
+    beer: { has: ['alcohol', 'gluten'], lacks: ['fructans'] },
+    na_beer: { has: ['gluten'], lacks: ['alcohol'] },
+    red_wine: { has: ['alcohol', 'histamine', 'sulfites'], lacks: ['gluten'] },
+    dessert_wine: { has: ['fructose', 'sulfites'], lacks: ['gluten'] },
+    cider: { has: ['alcohol', 'fructose', 'sorbitol', 'sulfites'], lacks: ['gluten'] },
+    rum: { has: ['alcohol', 'fructose'], lacks: ['gluten'] },
+    whiskey: { has: ['alcohol'], lacks: ['gluten', 'fructose'] },
+    vodka: { has: ['alcohol'], lacks: ['gluten', 'fructose'] },
+    cranberry: { has: [], lacks: ['alcohol'] },
+    tonic: { has: [], lacks: ['alcohol', 'caffeine'] },
+  };
+  for (const [k, w] of Object.entries(want)) {
+    const t = tags(k);
+    check(`bundled ${k}: ${w.has.join('+') || 'nothing needed'}, not ${w.lacks.join('/')}`,
+      w.has.every(g => t.includes(g)) && !w.lacks.some(g => t.includes(g)), t.join(','));
+  }
+  const a = drinkMeal(drinkFood(bundled, def('red_wine'))!, def('red_wine'), 1, 0);
+  check('bundled red wine: a glass is a drink with alcohol', isAlcoholicDrink(a), String(a.alcoholG));
+}
 
 // ---------- the engine: alcohol counted once ----------
 const run = (s: BeyondScenario, n: number, f: (m: ReturnType<typeof trainModel>) => boolean) => {
