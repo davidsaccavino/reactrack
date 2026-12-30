@@ -148,7 +148,7 @@ const b = (h: number, form: StoolForm, urgent?: boolean): BowelEvent => ({ times
   check('stools ignored: nothing to go on', without.suspects.length === 0);
   const m = trainModel(eats, engineReactions([], bowels), checkins);
   const milk = m.suspects.find(s => s.groups.includes('milk'));
-  check('stools read: milk found for loose stools', milk?.symptomClass === 'loose', m.suspects.map(s => s.labels.join('+')).join(', '));
+  check('stools read: milk found for gut symptoms', milk?.symptomClass === 'gi', m.suspects.map(s => s.labels.join('+')).join(', '));
   check('gluten, corn and soy not suspects', !m.suspects.some(s => s.groups.some(g => ['gluten', 'corn', 'soy'].includes(g))));
 }
 

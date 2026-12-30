@@ -24,7 +24,10 @@ const N = Number(process.argv[2] ?? 100);
 const only = process.argv.slice(3);
 const HOUR = 3600_000, DAY = 24 * HOUR;
 
-interface S { days: number; trig?: { group: string; thresh: number; p: number; kind: 'loose' | 'hard' }; hardPerDay: number; loosePerDay: number }
+interface S {
+  days: number; trig?: { group: string; thresh: number; p: number; kind: 'loose' | 'hard' | 'logged' | 'both' };
+  hardPerDay: number; loosePerDay: number;
+}
 const SCENARIOS: Record<string, S> = {
   loose_clean: { days: 42, trig: { group: 'milk', thresh: 20, p: 0.6, kind: 'loose' }, hardPerDay: 0, loosePerDay: 0.03 },
   loose_some_hard: { days: 42, trig: { group: 'milk', thresh: 20, p: 0.6, kind: 'loose' }, hardPerDay: 0.25, loosePerDay: 0.03 },
@@ -33,6 +36,10 @@ const SCENARIOS: Record<string, S> = {
   hard_some_loose: { days: 42, trig: { group: 'gluten', thresh: 30, p: 0.5, kind: 'hard' }, hardPerDay: 0.03, loosePerDay: 0.25 },
   hard_many_loose: { days: 42, trig: { group: 'gluten', thresh: 30, p: 0.5, kind: 'hard' }, hardPerDay: 0.03, loosePerDay: 0.5 },
   null_mixed: { days: 42, hardPerDay: 0.25, loosePerDay: 0.25 },
+  // no stools behind it: milk brings bloating or diarrhea, logged as symptoms
+  logged_bloat_or_diarrhea: { days: 42, trig: { group: 'milk', thresh: 20, p: 0.6, kind: 'logged' }, hardPerDay: 0, loosePerDay: 0 },
+  // milk brings bloating (logged) and, on its own, a loose stool
+  bloat_and_loose: { days: 42, trig: { group: 'milk', thresh: 20, p: 0.6, kind: 'both' }, hardPerDay: 0.1, loosePerDay: 0.03 },
 };
 
 function user(seed: number, s: S) {
@@ -48,9 +55,12 @@ function user(seed: number, s: S) {
       eats.push({ barcode: `c${ci}`, productName: `item ${ci}`, timestamp: ts, portionGrams: 100, exposures: CATALOG[ci] });
       const tr = s.trig;
       if (tr && (CATALOG[ci][tr.group] ?? 0) >= tr.thresh && r() < tr.p) {
-        bowels.push(tr.kind === 'loose'
-          ? { timestamp: ts + (2 + r() * 6) * HOUR, form: pick<StoolForm>([6, 7]) }
-          : { timestamp: ts + (12 + r() * 24) * HOUR, form: pick<StoolForm>([1, 2]) });
+        const loose = () => bowels.push({ timestamp: ts + (2 + r() * 6) * HOUR, form: pick<StoolForm>([6, 7]) });
+        const bloat = () => reactions.push({ timestamp: ts + (1 + r() * 5) * HOUR, symptom: 'bloating', severity: 2 });
+        if (tr.kind === 'loose') loose();
+        else if (tr.kind === 'hard') bowels.push({ timestamp: ts + (12 + r() * 24) * HOUR, form: pick<StoolForm>([1, 2]) });
+        else if (tr.kind === 'logged') reactions.push({ timestamp: ts + (1 + r() * 7) * HOUR, symptom: r() < 0.5 ? 'bloating' : 'diarrhea', severity: 2 });
+        else { if (r() < 0.6) bloat(); if (r() < 0.6) loose(); }
       }
     }
     bowels.push({ timestamp: day + (6.5 + r() * 2) * HOUR, form: pick<StoolForm>([3, 4, 4, 5]) });

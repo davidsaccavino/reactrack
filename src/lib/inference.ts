@@ -62,7 +62,7 @@ import type {
   RiskAssessment, RiskPrediction, Product, SymptomClass, GroupCheck, ClassCounts, TestSuggestion, SymptomId, Timing,
   CauseLink, OtherCause, SleepTimes,
 } from '../types';
-import { symptomDef, classOf, SYMPTOM_CLASSES, OTHER_CAUSES } from '../types';
+import { symptomDef, classOf, classesOf, SYMPTOM_CLASSES, OTHER_CAUSES } from '../types';
 import { GROUP_LABEL } from './triggers';
 import { exposuresForPortion } from './off';
 import { ADDITIVE_GROUPS, roughOf, upgradeFoodMeal } from './foods';
@@ -286,16 +286,19 @@ function kernel(dtHours: number, lo: number, hi: number): number {
 interface ReactionArrays {
   t: Float64Array; cls: Uint8Array; lo: Float64Array; hi: Float64Array; w: Float64Array;
 }
-function reactionArrays(reactions: ReactionEvent[], windows?: Partial<Record<SymptomId, [number, number]>>, nightH = SLEEP.defaultNightHours): ReactionArrays {
-  const n = reactions.length;
+function reactionArrays(reactionsIn: ReactionEvent[], windows?: Partial<Record<SymptomId, [number, number]>>, nightH = SLEEP.defaultNightHours): ReactionArrays {
+  // diarrhea and constipation count in gut symptoms and again in loose or hard stools
+  const pairs = reactionsIn.flatMap(r => classesOf(r.symptom).map(c => [r, c] as const));
+  const n = pairs.length;
   const a: ReactionArrays = {
     t: new Float64Array(n), cls: new Uint8Array(n), lo: new Float64Array(n), hi: new Float64Array(n), w: new Float64Array(n),
   };
-  reactions.forEach((r, i) => {
-    const [lo, hi0] = windows?.[r.symptom] ?? symptomDef(r.symptom).windowHours;
+  pairs.forEach(([r, cls], i) => {
+    // a learned window belongs to the main kind; the stool kinds keep the symptom's own
+    const [lo, hi0] = (cls === classOf(r.symptom) ? windows?.[r.symptom] : undefined) ?? symptomDef(r.symptom).windowHours;
     // woke up with it: it started some time in the night, so the window reaches back over the night too
     const hi = r.overnight ? hi0 + nightH : hi0;
-    a.t[i] = r.timestamp; a.cls[i] = CLASS_INDEX[classOf(r.symptom)];
+    a.t[i] = r.timestamp; a.cls[i] = CLASS_INDEX[cls];
     a.lo[i] = lo; a.hi[i] = hi; a.w[i] = SEVERITY_WEIGHT[r.severity] ?? 1;
   });
   return a;
@@ -1001,9 +1004,14 @@ function trainCore(
     if (th) sus.threshold = th;
   });
 
+  // A food linked to gut symptoms and also to loose (or hard) stools is shown
+  // once, as the gut link: the stools are part of what it covers, and the
+  // card and report say how often loose and hard stools followed it.
+  const twice = (x: Suspect) => (x.symptomClass === 'loose' || x.symptomClass === 'hard')
+    && suspects.some(o => o.symptomClass === 'gi' && o.groups.some(g => x.groups.includes(g)));
   // meal patterns are shown apart from foods, worded as patterns
-  const foodSuspects = suspects.filter(s => !s.groups.some(isPatternKey));
-  const patterns = suspects.filter(s => s.groups.some(isPatternKey));
+  const foodSuspects = suspects.filter(s => !s.groups.some(isPatternKey) && !twice(s));
+  const patterns = suspects.filter(s => s.groups.some(isPatternKey) && !twice(s));
   base.suspects = foodSuspects;
   if (mealKeys.length || sleep) base.patterns = patterns;
   finishChecks(nullCredits, excluded, suspects);
@@ -1332,7 +1340,7 @@ function suggestTests(eats: EatEvent[], suspects: Suspect[], reactions: Reaction
   };
   const allSuspectGroups = new Set(suspects.flatMap(s => s.groups));
   suspects.forEach(s => {
-    const severe = reactions.some(r => r.severity === 3 && classOf(r.symptom) === s.symptomClass);
+    const severe = reactions.some(r => r.severity === 3 && classesOf(r.symptom).includes(s.symptomClass));
     const base = { symptomClass: s.symptomClass, suspectGroups: s.groups, suspectLabels: s.labels, severe };
     if (s.groups.length > 1) out.push({ kind: 'aliased', ...base });
 

@@ -289,11 +289,13 @@ export const symptomDef = (k: SymptomId): SymptomDef => {
 // Symptom classes. Each class gets its own analysis: a food that causes
 // bloating shouldn't get credit for headaches, and vice versa.
 // Loose and hard stools (diarrhea and constipation, logged or read from the
-// bowel log) are two kinds of their own: they point in opposite directions
-// (lactose and other fermenting carbohydrates loosen, some foods firm), and
-// constipation's long window (8 to 48 hours) would otherwise spread its credit
-// over the faster gut symptoms' meals. Newer kinds go last so stored indexes
-// of the first four keep their meaning.
+// bowel log) also count in two kinds of their own, beside gut symptoms: they
+// point in opposite directions (lactose and other fermenting carbohydrates
+// loosen, some foods firm), and with hard and loose ones pooled a food that
+// firms is drowned out by loose stools from anything else. They stay in gut
+// symptoms too, because a food that brings bloating one day and diarrhea the
+// next is best found with the two together. Newer kinds go last so stored
+// indexes of the first four keep their meaning.
 export type SymptomClass = 'gi' | 'skin' | 'neuro' | 'other' | 'loose' | 'hard';
 export const SYMPTOM_CLASSES: SymptomClass[] = ['gi', 'skin', 'neuro', 'other', 'loose', 'hard'];
 /** Kinds a symptom the person adds can be given (stool kinds are for diarrhea and constipation only). */
@@ -303,11 +305,18 @@ export const GUT_CLASSES: SymptomClass[] = ['gi', 'loose', 'hard'];
 export const isGutClass = (c: SymptomClass) => c === 'gi' || c === 'loose' || c === 'hard';
 export const CLASS_OF: Record<SymptomKey, SymptomClass> = {
   bloating: 'gi', gas: 'gi', stomach_pain: 'gi', nausea: 'gi', reflux: 'gi',
-  diarrhea: 'loose', constipation: 'hard',
+  diarrhea: 'gi', constipation: 'gi',
   hives: 'skin', rash: 'skin', itching: 'skin', swelling: 'skin',
   headache: 'neuro', fatigue: 'neuro',
   other: 'other',
 };
+/** The stool kind a symptom also counts in. */
+export const STOOL_CLASS_OF: Partial<Record<SymptomKey, SymptomClass>> = { diarrhea: 'loose', constipation: 'hard' };
+/** Every kind a symptom is analysed with: its main kind, and loose or hard stools for diarrhea and constipation. */
+export function classesOf(k: SymptomId): SymptomClass[] {
+  const extra = isCustomKey(k) ? undefined : STOOL_CLASS_OF[k];
+  return extra ? [classOf(k), extra] : [classOf(k)];
+}
 /** The kind a symptom is analysed with: its built-in kind, or the one the person picked. */
 export function classOf(k: SymptomId): SymptomClass {
   if (isCustomKey(k)) return customSymptoms.find(x => x.key === k)?.kind ?? 'other';
