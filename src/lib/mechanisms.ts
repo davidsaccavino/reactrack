@@ -65,11 +65,11 @@ export const MECHANISMS: Record<string, Kinds> = {
 export const IMPLAUSIBLE_PRIOR = 0.25;
 
 /**
- * Loose and hard stools follow the gut entries above, except that groups whose
- * known route only loosens stools have none to hard ones: osmotic sugars and
- * sugar alcohols draw water into the gut, and caffeine, chili, alcohol and a
- * fatty meal speed it up. Fermenting fibres (fructans, legumes) stay open both
- * ways: the gas they make can slow things down as well as speed them up.
+ * Hard stools follow the gut entries above, except that groups whose known
+ * route only loosens stools have none to hard ones: osmotic sugars and sugar
+ * alcohols draw water into the gut, and caffeine, chili, alcohol and a fatty
+ * meal speed it up. Fermenting fibres (fructans, legumes) stay open: the gas
+ * they make can slow things down as well as speed them up.
  */
 export const LOOSENING_ONLY = new Set(['lactose', 'fructose', 'polyols', 'sorbitol', 'mannitol', 'caffeine', 'capsaicin', 'alcohol', 'meal:fat']);
 
@@ -78,7 +78,7 @@ export function plausible(group: string, cls: SymptomClass): boolean {
   if (cls === 'other') return true;
   if (cls === 'hard' && LOOSENING_ONLY.has(group)) return false;
   const kinds = MECHANISMS[group];
-  return !kinds || kinds.includes(cls === 'loose' || cls === 'hard' ? 'gi' : cls);
+  return !kinds || kinds.includes(cls === 'hard' ? 'gi' : cls);
 }
 
 /**
@@ -93,7 +93,7 @@ export const CAUSE_MECHANISMS: Record<Exclude<OtherCause, 'illness'>, Kinds> = {
 };
 export function causePlausible(cause: OtherCause, cls: SymptomClass): boolean {
   if (cls === 'other' || cause === 'illness') return true;
-  return CAUSE_MECHANISMS[cause].includes(cls === 'loose' || cls === 'hard' ? 'gi' : cls);
+  return CAUSE_MECHANISMS[cause].includes(cls === 'hard' ? 'gi' : cls);
 }
 /**
  * Links shown to the person. A pain reliever is often taken because of a

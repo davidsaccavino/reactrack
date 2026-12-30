@@ -48,6 +48,13 @@ key.
       can be ticked and show on that day in Everything you've logged.
 - [ ] Symptom sheet, Bowel movement tab: pick a type, tick Had to rush, save;
       it shows in the log list with its type, and undo removes it.
+- [ ] Bowel movement tab: each of the 7 types shows a drawing beside its words,
+      readable in light and dark and when selected, and nothing is cut off at
+      the largest text size.
+- [ ] Your days, Bowel movements: after a few logged, the 7 bars, their counts
+      and the By week table match what was logged.
+- [ ] Report for your doctor with bowel movements logged: page 2 has "Stool
+      form on the 7-type scale" with bars and a By week table.
 - [ ] Log a meal with When was it cooked? set to 2 days or more: the sheet says
       it counts as leftovers and histamine-rich food, and it saves.
 - [ ] Search and log onion, garlic, apple or wheat bread, and a milk drink:

@@ -19,7 +19,7 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const lower = (s: string) => /^[A-Z]{2}/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1);
 
 /** Class of symptoms -> its icon. */
-export const CLASS_ICON: Record<SymptomClass, IconName> = { gi: 'gut', skin: 'skin', neuro: 'head', other: 'dots', loose: 'gut', hard: 'gut' };
+export const CLASS_ICON: Record<SymptomClass, IconName> = { gi: 'gut', skin: 'skin', neuro: 'head', other: 'dots', hard: 'gut' };
 
 /**
  * The results part of the home screen: learning rings until there's enough

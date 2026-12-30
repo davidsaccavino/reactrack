@@ -17,7 +17,7 @@
 import { trainModel, ENGINE } from '../src/lib/inference';
 import { strengthOf, rateRatio } from '../src/lib/stats';
 import { mealFeatures, chanceAfter, spread } from '../src/lib/predict';
-import { SYMPTOMS, classesOf } from '../src/types';
+import { SYMPTOMS, CLASS_OF } from '../src/types';
 import { simulate, BASE, CATALOG, mulberry, type Scenario } from './sim/simulate';
 
 process.env.TZ = 'UTC';
@@ -75,7 +75,7 @@ for (let k = 1; k <= N; k++) {
       checkins.filter(c => Date.parse(c.day) < cut));
     for (const l of h.ready ? h.likelihoods ?? [] : []) {
       if (!l.posterior?.samples.length) continue;
-      const rs = reactions.filter(r => classesOf(r.symptom).includes(l.symptomClass));
+      const rs = reactions.filter(r => CLASS_OF[r.symptom] === l.symptomClass);
       for (const e of eats) {
         if (e.timestamp < cut) continue;
         const p = spread(chanceAfter(l.posterior, mealFeatures(l.posterior, e.exposures))).mid;

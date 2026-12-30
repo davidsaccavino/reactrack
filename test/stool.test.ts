@@ -6,7 +6,7 @@ import {
   CLUSTER_HOURS, STOOL_FORMS, engineReactions, isBowelEvent, stoolAfter, stoolCounts, stoolReactions, stoolSeverity, stoolSummary, stoolSymptom,
 } from '../src/lib/stool';
 import { notInLogs, NOT_IN_LOGS } from '../src/lib/patterns';
-import { trainModel } from '../src/lib/inference';
+import { HARD, trainModel } from '../src/lib/inference';
 import { OTHER_CAUSES, type BowelEvent, type CheckIn, type EatEvent, type ReactionEvent, type StoolForm } from '../src/types';
 import { mulberry } from './sim/simulate';
 import { parseBundle } from '../src/db';
@@ -150,6 +150,66 @@ const b = (h: number, form: StoolForm, urgent?: boolean): BowelEvent => ({ times
   const milk = m.suspects.find(s => s.groups.includes('milk'));
   check('stools read: milk found for gut symptoms', milk?.symptomClass === 'gi', m.suspects.map(s => s.labels.join('+')).join(', '));
   check('gluten, corn and soy not suspects', !m.suspects.some(s => s.groups.some(g => ['gluten', 'corn', 'soy'].includes(g))));
+}
+
+// ---------- the hard-stool look ----------
+// Bread is followed a day or so later by a hard stool; loose stools come at
+// random. Pooled, the loose ones drown the hard ones out; the second look
+// finds bread for hard stools, and adds nothing where there are none.
+{
+  const hardUser = (seed: number, withHard: boolean) => {
+    const r = mulberry(seed);
+    const eats: EatEvent[] = [], bowels: BowelEvent[] = [], checkins: CheckIn[] = [];
+    const menus = [{ gluten: 45 }, { milk: 20 }, { corn: 25 }, { soy: 8 }, { gluten: 40, soy: 2 }, { corn: 20, milk: 5 }, { egg: 50 }, { rice: 60 }];
+    for (let d = 0; d < 42; d++) {
+      for (const h of [8, 13, 19]) {
+        const meal = menus[Math.floor(r() * menus.length)];
+        const ts = t0 + d * DAY + h * HOUR;
+        eats.push({ barcode: 'x', productName: 'm', timestamp: ts, portionGrams: 100, exposures: meal });
+        if (withHard && (meal.gluten ?? 0) > 0 && r() < 0.6) bowels.push({ timestamp: ts + (12 + r() * 24) * HOUR, form: r() < 0.5 ? 1 : 2 });
+      }
+      bowels.push({ timestamp: t0 + d * DAY + 7 * HOUR, form: 4 });
+      if (r() < 0.4) bowels.push({ timestamp: t0 + d * DAY + (9 + r() * 12) * HOUR, form: r() < 0.5 ? 6 : 7 });
+      checkins.push({ day: new Date(t0 + d * DAY).toISOString().slice(0, 10), status: 'some', at: 0 });
+    }
+    return { eats, bowels, checkins };
+  };
+  let withLook = 0, without = 0, hardLabel = 0, nullAdded = 0;
+  const saved = HARD.minReactions;
+  for (let k = 1; k <= 20; k++) {
+    const u = hardUser(k * 131, true);
+    const rx = engineReactions([], u.bowels);
+    const m = trainModel(u.eats, rx, u.checkins);
+    const hit = m.suspects.find(s => s.groups.includes('gluten'));
+    if (hit) withLook++;
+    if (hit?.symptomClass === 'hard') hardLabel++;
+    HARD.minReactions = Infinity;
+    if (trainModel(u.eats, rx, u.checkins).suspects.some(s => s.groups.includes('gluten'))) without++;
+    HARD.minReactions = saved;
+    const n = hardUser(k * 131, false);
+    const nrx = engineReactions([], n.bowels);
+    if (trainModel(n.eats, nrx, n.checkins).suspects.some(s => s.symptomClass === 'hard')) nullAdded++;
+  }
+  check('hard-stool look finds a food that firms stools more often', withLook > without, `${withLook} vs ${without} of 20`);
+  check('...and names it for hard stools', hardLabel > 0, `${hardLabel}`);
+  check('no hard stools logged: the look adds nothing', nullAdded === 0, `${nullAdded}`);
+}
+{
+  // the main analysis is untouched by the look: without hard stools, results are the same with it off
+  const r = mulberry(5);
+  const eats: EatEvent[] = [], reactions: ReactionEvent[] = [];
+  for (let d = 0; d < 30; d++) for (const h of [8, 13, 19]) {
+    const meal = [{ milk: 20 }, { gluten: 30 }, { corn: 20 }][Math.floor(r() * 3)];
+    const ts = t0 + d * DAY + h * HOUR;
+    eats.push({ barcode: 'x', productName: 'm', timestamp: ts, portionGrams: 100, exposures: meal });
+    if (meal.milk && r() < 0.7) reactions.push({ timestamp: ts + 3 * HOUR, symptom: 'bloating', severity: 2 });
+  }
+  const a = trainModel(eats, reactions, []);
+  const saved = HARD.minReactions;
+  HARD.minReactions = Infinity;
+  const b = trainModel(eats, reactions, []);
+  HARD.minReactions = saved;
+  check('no constipation: the same links with the look on or off', JSON.stringify(a.suspects) === JSON.stringify(b.suspects));
 }
 
 // ---------- a new cause is compared like for like ----------

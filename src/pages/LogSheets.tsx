@@ -229,7 +229,7 @@ function SymptomForm({ onDone }: { onDone: () => void }) {
   );
 }
 
-const KIND_WORD: Record<SymptomClass, string> = { gi: 'Gut', skin: 'Skin', neuro: 'Head or energy', other: 'Something else', loose: 'Loose stools', hard: 'Hard stools' };
+const KIND_WORD: Record<SymptomClass, string> = { gi: 'Gut', skin: 'Skin', neuro: 'Head or energy', other: 'Something else', hard: 'Hard stools' };
 
 /** A symptom of the person's own: its name, the kind it is compared with, and how soon it starts. */
 function AddSymptom({ existing, onAdded, onCancel }: {

@@ -2,7 +2,7 @@
 // week, and, under a food linked to gut symptoms, how often loose or hard
 // stools followed it. Counts only: what they mean is for a doctor to say.
 import { useBowels, useEats } from '../hooks';
-import { STOOL_FORMS, stoolAfter, stoolSummary, type StoolAfter } from '../lib/stool';
+import { STOOL_FORMS, stoolAfter, stoolAfterSentences, stoolSummary } from '../lib/stool';
 import { isGutClass, type Suspect } from '../types';
 import StoolPicture from '../components/StoolPicture';
 
@@ -59,24 +59,12 @@ export function StoolSummaryCard({ now }: { now: number }) {
   );
 }
 
-/** Sentences for a food linked to gut symptoms, from the logged stools. */
-export function stoolAfterText(st: StoolAfter): string[] {
-  const out: string[] = [];
-  const one = (kind: string, r: StoolAfter['loose']) => {
-    if (!r.with.n || !(r.with.k + r.without.k)) return;
-    out.push(`${kind} stools followed ${r.with.k} of ${r.with.n} meals with it, against ${r.without.k} of ${r.without.n} of your other meals.`);
-  };
-  one('Loose', st.loose);
-  one('Hard', st.hard);
-  return out;
-}
-
 export function StoolAfterNote({ s }: { s: Suspect }) {
   const eats = useEats();
   const bowels = useBowels();
   if (!isGutClass(s.symptomClass) || !eats || !bowels?.length) return null;
   const st = stoolAfter(eats, bowels, s.groups, s.minGrams);
-  const lines = st ? stoolAfterText(st) : [];
+  const lines = st ? stoolAfterSentences(st, 'of your other meals', false) : [];
   if (!lines.length) return null;
   return <div className="muted small" style={{ marginTop: 8 }}>{lines.join(' ')}</div>;
 }

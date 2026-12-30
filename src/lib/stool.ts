@@ -173,6 +173,21 @@ export function stoolAfter(eats: EatEvent[], bowels: BowelEvent[], groups: strin
   return { loose: count(looseT, symptomDef('diarrhea').windowHours), hard: count(hardT, symptomDef('constipation').windowHours) };
 }
 
+/** Sentences for a linked food: how often loose and hard stools followed it, against other meals. */
+export function stoolAfterSentences(st: StoolAfter, others = 'other meals', types = true): string[] {
+  const out: string[] = [];
+  const pc = (k: number, n: number) => `${Math.round((100 * k) / Math.max(1, n))}%`;
+  const one = (kind: string, which: string, r: StoolAfter['loose']) => {
+    if (!r.with.n || !(r.with.k + r.without.k)) return;
+    out.push(`${kind} stools${types ? ` (types ${which})` : ''} followed ${r.with.k} of ${r.with.n} meals with it`
+      + `${types ? ` (${pc(r.with.k, r.with.n)})` : ''}, against ${r.without.k} of ${r.without.n} ${others}`
+      + `${types ? ` (${pc(r.without.k, r.without.n)})` : ''}.`);
+  };
+  one('Loose', '6 and 7', st.loose);
+  one('Hard', '1 and 2', st.hard);
+  return out;
+}
+
 export const isStoolForm = (x: unknown): x is StoolForm =>
   typeof x === 'number' && Number.isInteger(x) && x >= 1 && x <= 7;
 

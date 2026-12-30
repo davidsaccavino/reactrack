@@ -62,7 +62,7 @@ import type {
   RiskAssessment, RiskPrediction, Product, SymptomClass, GroupCheck, ClassCounts, TestSuggestion, SymptomId, Timing,
   CauseLink, OtherCause, SleepTimes,
 } from '../types';
-import { symptomDef, classOf, classesOf, SYMPTOM_CLASSES, OTHER_CAUSES } from '../types';
+import { symptomDef, classOf, isGutClass, SYMPTOM_CLASSES, OTHER_CAUSES } from '../types';
 import { GROUP_LABEL } from './triggers';
 import { exposuresForPortion } from './off';
 import { ADDITIVE_GROUPS, roughOf, upgradeFoodMeal } from './foods';
@@ -286,19 +286,17 @@ function kernel(dtHours: number, lo: number, hi: number): number {
 interface ReactionArrays {
   t: Float64Array; cls: Uint8Array; lo: Float64Array; hi: Float64Array; w: Float64Array;
 }
-function reactionArrays(reactionsIn: ReactionEvent[], windows?: Partial<Record<SymptomId, [number, number]>>, nightH = SLEEP.defaultNightHours): ReactionArrays {
-  // diarrhea and constipation count in gut symptoms and again in loose or hard stools
-  const pairs = reactionsIn.flatMap(r => classesOf(r.symptom).map(c => [r, c] as const));
-  const n = pairs.length;
+function reactionArrays(reactions: ReactionEvent[], windows?: Partial<Record<SymptomId, [number, number]>>, nightH = SLEEP.defaultNightHours,
+  asClass?: SymptomClass): ReactionArrays {
+  const n = reactions.length;
   const a: ReactionArrays = {
     t: new Float64Array(n), cls: new Uint8Array(n), lo: new Float64Array(n), hi: new Float64Array(n), w: new Float64Array(n),
   };
-  pairs.forEach(([r, cls], i) => {
-    // a learned window belongs to the main kind; the stool kinds keep the symptom's own
-    const [lo, hi0] = (cls === classOf(r.symptom) ? windows?.[r.symptom] : undefined) ?? symptomDef(r.symptom).windowHours;
+  reactions.forEach((r, i) => {
+    const [lo, hi0] = windows?.[r.symptom] ?? symptomDef(r.symptom).windowHours;
     // woke up with it: it started some time in the night, so the window reaches back over the night too
     const hi = r.overnight ? hi0 + nightH : hi0;
-    a.t[i] = r.timestamp; a.cls[i] = CLASS_INDEX[cls];
+    a.t[i] = r.timestamp; a.cls[i] = CLASS_INDEX[asClass ?? classOf(r.symptom)];
     a.lo[i] = lo; a.hi[i] = hi; a.w[i] = SEVERITY_WEIGHT[r.severity] ?? 1;
   });
   return a;
@@ -430,19 +428,52 @@ export function trainModel(
   const withLikelihoods = opts.likelihoods ?? true;
   const sleep = validSleep(opts.sleep);
   const first = trainCore(eatsIn, reactionsIn, checkins, checkGroups, sleep);
-  if (!first.state.ready || !first.state.timing?.length) { if (withLikelihoods) first.addLikelihoods(); return first.state; }
+  if (!first.state.ready || !first.state.timing?.length) {
+    if (withLikelihoods) first.addLikelihoods();
+    return withHardLook(first.state, eatsIn, reactionsIn, checkins, sleep);
+  }
   const windows: Partial<Record<SymptomId, [number, number]>> = {};
   for (const t of first.state.timing) for (const k of t.symptoms) windows[k] = [t.lo, t.hi];
   const second = trainCore(eatsIn, reactionsIn, checkins, checkGroups, sleep, windows);
   second.state.timing = first.state.timing;
   if (withLikelihoods) second.addLikelihoods();
-  return second.state;
+  return withHardLook(second.state, eatsIn, reactionsIn, checkins, sleep);
+}
+
+/**
+ * A second look at hard stools and constipation on their own. They stay in
+ * gut symptoms (a food that brings bloating one day and a hard stool the next
+ * is best found with the two together), but there they share the analysis
+ * with loose stools and faster symptoms, and a food that firms stools a day or
+ * so later is drowned out. So once the person has logged enough of them, they
+ * are also tested alone, with the same chance check, and a food linked to them
+ * that isn't already linked to gut symptoms is added. The main analysis is
+ * left exactly as it is, so nothing it finds is lost; the cost is one more
+ * check, at HARD.alpha, for people who log hard stools (measured in
+ * test/measure-stool.ts). This look has no all-foods model, so its links are
+ * labelled from the chance check and the rates, like the earlier labels.
+ */
+export const HARD = {
+  minReactions: 6,
+  // its own chance check is stricter, so the extra look adds few false links
+  alpha: 0.025,
+};
+function withHardLook(state: ModelState, eatsIn: EatEvent[], reactionsIn: ReactionEvent[], checkins: CheckIn[], sleep?: SleepTimes): ModelState {
+  if (!state.ready) return state;
+  const hard = reactionsIn.filter(r => r.symptom === 'constipation');
+  if (hard.length < HARD.minReactions) return state;
+  const look = trainCore(eatsIn, hard, checkins, [], sleep, undefined, 'hard').state;
+  const gut = new Set(state.suspects.filter(s => isGutClass(s.symptomClass)).flatMap(s => s.groups));
+  const add = look.suspects.filter(s => s.symptomClass === 'hard' && !s.groups.some(g => gut.has(g)));
+  return add.length ? { ...state, suspects: [...state.suspects, ...add] } : state;
 }
 
 function trainCore(
   eatsIn: EatEvent[], reactionsIn: ReactionEvent[], checkins: CheckIn[],
   checkGroups: string[], sleep?: SleepTimes, windows?: Partial<Record<SymptomId, [number, number]>>,
+  asClass?: SymptomClass,   // every reaction read as this kind (the hard-stool look)
 ): { state: ModelState; addLikelihoods: () => void } {
+  const alpha = asClass === 'hard' ? HARD.alpha : ENGINE.alpha;
   const foods = [...eatsIn].sort((a, b) => a.timestamp - b.timestamp).map(upgradeFoodMeal).map(e => {
     // a meal's calories and macros (scanned labels, the food list), for meal patterns
     const nutAmts = e.nutrition && !e.unscanned && !e.quick ? mealPatternAmounts(e.nutrition) : {};
@@ -623,7 +654,7 @@ function trainCore(
   const anyFeature = new Map(features.map((f, fi) => [f, fi] as const).filter(([f]) => f.minGrams === 0)
     .map(([f, fi]) => [f.group, fi]));
 
-  const ra = reactionArrays(reactions, windows, nightHours(sleep));
+  const ra = reactionArrays(reactions, windows, nightHours(sleep), asClass);
   const classReactions = new Array<number>(NC).fill(0);
   for (const c of ra.cls) classReactions[c]++;
 
@@ -731,7 +762,7 @@ function trainCore(
       let verdict: GroupCheck['verdict'];
       if (!ready) verdict = 'not-ready';
       else if (p === undefined) verdict = 'too-few';
-      else if (p <= ENGINE.alpha && best
+      else if (p <= alpha && best
         && best.nExposedFollowed / best.nExposed > best.nOtherFollowed / Math.max(1, best.nOther)) verdict = 'supported';
       else if (cf.classes.length > 0 && cf.classes.every(x => x.nExposed >= ENGINE.unlikelyMinExposed &&
         rateDifference(x.nExposedFollowed, x.nExposed, x.nOtherFollowed, x.nOther).hi < ENGINE.unlikelyMaxDiff
@@ -818,7 +849,7 @@ function trainCore(
       if (mx >= best.s) atLeast++;
     }
     const p = (1 + atLeast) / (1 + nShifts);
-    if (p > ENGINE.alpha) break;
+    if (p > alpha) break;
 
     // A plausible winner standing in for an off-map food it's mostly eaten
     // with (granola with sorbitol, followed by hives): the off-map one fits
@@ -943,7 +974,7 @@ function trainCore(
     if (!(z > 0)) return false;
     let atLeast = 0;
     for (const nc of nullCredits) if ((zScores(fam, nc[c], known).get(g) ?? 0) >= z) atLeast++;
-    return (1 + atLeast) / (1 + nShifts) <= ENGINE.alpha;
+    return (1 + atLeast) / (1 + nShifts) <= alpha;
   };
   const adj = [...adjust];
   for (let b = suspects.length - 1; b > 0; b--) {
@@ -1004,14 +1035,9 @@ function trainCore(
     if (th) sus.threshold = th;
   });
 
-  // A food linked to gut symptoms and also to loose (or hard) stools is shown
-  // once, as the gut link: the stools are part of what it covers, and the
-  // card and report say how often loose and hard stools followed it.
-  const twice = (x: Suspect) => (x.symptomClass === 'loose' || x.symptomClass === 'hard')
-    && suspects.some(o => o.symptomClass === 'gi' && o.groups.some(g => x.groups.includes(g)));
   // meal patterns are shown apart from foods, worded as patterns
-  const foodSuspects = suspects.filter(s => !s.groups.some(isPatternKey) && !twice(s));
-  const patterns = suspects.filter(s => s.groups.some(isPatternKey) && !twice(s));
+  const foodSuspects = suspects.filter(s => !s.groups.some(isPatternKey));
+  const patterns = suspects.filter(s => s.groups.some(isPatternKey));
   base.suspects = foodSuspects;
   if (mealKeys.length || sleep) base.patterns = patterns;
   finishChecks(nullCredits, excluded, suspects);
@@ -1340,7 +1366,7 @@ function suggestTests(eats: EatEvent[], suspects: Suspect[], reactions: Reaction
   };
   const allSuspectGroups = new Set(suspects.flatMap(s => s.groups));
   suspects.forEach(s => {
-    const severe = reactions.some(r => r.severity === 3 && classesOf(r.symptom).includes(s.symptomClass));
+    const severe = reactions.some(r => r.severity === 3 && classOf(r.symptom) === s.symptomClass);
     const base = { symptomClass: s.symptomClass, suspectGroups: s.groups, suspectLabels: s.labels, severe };
     if (s.groups.length > 1) out.push({ kind: 'aliased', ...base });
 

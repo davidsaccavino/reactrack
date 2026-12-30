@@ -15,7 +15,7 @@ import { fmtGrams } from './format';
 import { fmtTimes, pct, rankLinks, rateRatio, strengthOf, STRENGTH_LABEL, wilson } from './stats';
 import { PdfPage, buildPdf, fitText, wrapText } from './pdf';
 import { notInLogs, gutInputs, patternsToDiscuss, type GutInputs, type Pattern } from './patterns';
-import { STOOL_FORMS, engineReactions, stoolAfter, stoolSummary, type StoolAfter, type StoolSummary } from './stool';
+import { STOOL_FORMS, engineReactions, stoolAfter, stoolAfterSentences, stoolSummary, type StoolAfter, type StoolSummary } from './stool';
 
 const HOUR = 3600_000, DAY = 24 * HOUR;
 const X0 = 48, RIGHT = 564, W = RIGHT - X0;
@@ -252,7 +252,7 @@ function patternsPages(patterns: Pattern[], gut: GutInputs | null, stool: StoolS
     y = rateChart(p, y, `With ${title}`, s.nExposedFollowed, s.nExposed, s.nOtherFollowed, s.nOther, sym);
     if (s.groups.length > 1) para('These were almost always eaten together, so the logs cannot say which one it is.', { size: 9, indent: 10, color: GRAY });
     const st = after(s);
-    if (st) for (const line of stoolAfterLines(st)) para(line, { size: 9, indent: 10 });
+    if (st) for (const line of stoolAfterSentences(st)) para(line, { size: 9, indent: 10 });
     list('Worth asking the doctor about:', pt.ask);
     for (const c of pt.cautions) para(c, { size: 9, bold: true, indent: 10, color: [0.6, 0.1, 0.05] });
     y += 8;
@@ -297,7 +297,7 @@ function patternsPages(patterns: Pattern[], gut: GutInputs | null, stool: StoolS
     y += 6;
     if (st.weeks.length >= 2) {
       need(16 + 11.5 * (st.weeks.length + 1));
-      para('By week:', { size: 9, bold: true, gap: 1 });
+      para(`By week${st.weeks.length < Math.ceil(st.days / 7) ? `, last ${st.weeks.length} weeks` : ''}:`, { size: 9, bold: true, gap: 1 });
       const cols = [X0 + 10, X0 + 110, X0 + 180, X0 + 270, X0 + 360, X0 + 440];
       ['Week starting', 'Logged', 'Hard (1-2)', 'Typical (3-5)', 'Loose (6-7)', 'Had to rush'].forEach((t, i) =>
         p.text(cols[i], y, t, { size: 8.5, bold: true, color: GRAY }));
@@ -336,26 +336,13 @@ function rateChart(p: PdfPage, top: number, label: string, k1: number, n1: numbe
   return y + 16;
 }
 
-/** Loose and hard stools after meals with a linked food, against other scanned meals. */
-export function stoolAfterLines(st: StoolAfter): string[] {
-  const out: string[] = [];
-  const line = (kind: string, types: string, r: StoolAfter['loose']) => {
-    if (!r.with.n || !(r.with.k + r.without.k)) return;
-    out.push(`${cap(kind)} stools (types ${types}) followed ${r.with.k} of ${r.with.n} meals with it (${pct(r.with.k / r.with.n)}), `
-      + `against ${r.without.k} of ${r.without.n} other meals (${pct(r.without.n ? r.without.k / r.without.n : 0)}).`);
-  };
-  line('loose', '6 and 7', st.loose);
-  line('hard', '1 and 2', st.hard);
-  return out;
-}
-
 // ---------- timeline ----------
 
 const LABEL_W = 116;
 
 function timelineRows(nDays: number, reactions: ReactionEvent[], now: number, model: ModelState) {
   const start = startOfDay(now) - (nDays - 1) * DAY;
-  const classes = (['gi', 'loose', 'hard', 'skin', 'neuro', 'other'] as SymptomClass[])
+  const classes = (['gi', 'skin', 'neuro', 'other'] as SymptomClass[])
     .filter(c => reactions.some(r => r.timestamp >= start && classOf(r.symptom) === c));
   return { start, classes, suspects: rankLinks(model.suspects).slice(0, 2) };
 }
